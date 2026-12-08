@@ -12,13 +12,16 @@ const $ = (s, el = document) => el.querySelector(s);
 const tela = $("#tela");
 let estado = null;      // /api/estado
 let aberto = null;      // linha com o editor aberto: "tipo:id"
+let apagando = null;    // cartão em processo de apagar: { id, passo: 1 ou 2 }
 
 // ------------------------------------------------------------------ utilidades
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const fmt = new Intl.NumberFormat("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const fmt0 = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 0 });
-const dinheiro = v => (v === null || v === undefined) ? "" : fmt.format(v).replace("-", "−");
-const inteiro = v => fmt0.format(Math.round(v || 0)).replace("-", "−");
+const RS = "R$" + String.fromCharCode(160);                // R$ com espaço que não quebra a linha
+const dinheiro = v => (v === null || v === undefined) ? "" : (v < 0 ? "−" : "") + RS + fmt.format(Math.abs(v));   // "R$ 1.234,56", "−R$ 9,90"
+const inteiro = v => { const n = Math.round(v || 0); return (n < 0 ? "−" : "") + RS + fmt0.format(Math.abs(n)); };
+const semCifra = v => fmt0.format(Math.round(v || 0)).replace("-", "−");   // células das tabelas de 12 meses: o R$ fica no título
 const nomeMes = mes => `${MESES[+mes.slice(5) - 1]}`;
 const somaMes = (mes, n) => { const i = (+mes.slice(0, 4)) * 12 + (+mes.slice(5)) - 1 + n; return `${String(Math.floor(i / 12)).padStart(4, "0")}-${String(i % 12 + 1).padStart(2, "0")}`; };
 const dataCurta = d => d ? `${+d.slice(8)} ${ABREV[+d.slice(5, 7) - 1]}` : "";
@@ -98,7 +101,7 @@ async function desenhar(manterRolagem = false) {
   }
 }
 const redesenhar = () => desenhar(true);
-window.addEventListener("hashchange", () => { aberto = null; desenhar(); });
+window.addEventListener("hashchange", () => { aberto = null; apagando = null; desenhar(); });
 
 function cabecalho(titulo, sobre) { $("#titulo").textContent = titulo; $("#sobretitulo").textContent = sobre || ""; document.title = `${titulo} · Financeiro`; }
 function navLinks(mes) {  // os links do topo guardam o mês em que você está
@@ -113,6 +116,13 @@ function barraMes(t, mes, extra = "") {
     <button class="btn redondo" data-ir="${t}/${somaMes(mes, 1)}" aria-label="Próximo mês">›</button>
     ${mes !== estado.mes_atual ? `<button class="btn" data-ir="${t}/${estado.mes_atual}">Mês atual</button>` : ""}
     <span class="espaco"></span>${extra}</div>`;
+}
+function avisoPendentes(pend, mes) {
+  if (!pend.length) return "";
+  const nomes = pend.map(p => `${esc(p.nome)} (vence ${dataCurta(p.vencimento)}${p.situacao === "digitada" ? ", só o total digitado" : ""})`).join(", ");
+  const titulo = pend.length === 1 ? "Falta importar 1 fatura" : `Faltam importar ${pend.length} faturas`;
+  return `<div class="vidro aviso-pendente" role="status"><strong>${titulo} de ${nomeMes(mes).toLowerCase()}:</strong> ${nomes}.
+    <span class="nota">Importe pelo computador, com o atalho IMPORTAR FATURAS. Cartão sem uso no mês: digite 0 no valor dele.</span></div>`;
 }
 function mesValido(m) { return /^\d{4}-(0[1-9]|1[0-2])$/.test(m || "") ? m : estado.mes_atual; }
 
@@ -200,7 +210,6 @@ async function telaMes(arg) {
   navLinks(mes);
   const avisos = [];
   if (d.avisos.vencidas.length) avisos.push(`<span class="chip">${d.avisos.vencidas.length} conta(s) vencida(s): ${esc(d.avisos.vencidas.slice(0, 3).map(bonito).join(", "))}${d.avisos.vencidas.length > 3 ? "…" : ""}</span>`);
-  if (d.avisos.sem_fatura.length && mes >= estado.mes_atual) avisos.push(`<a class="chip neutro" href="#/cartoes/${mes}">${d.avisos.sem_fatura.length} cartão(ões) sem fatura fechada</a>`);
   tela.innerHTML = `${barraMes("mes", mes, `<a class="btn" href="#/cartoes/${mes}">Cartões do mês</a>`)}
     <div class="resumo">
       <div class="vidro kpi"><div class="rot">Entradas</div><div class="val num verde">${inteiro(r.entradas)}</div><div class="sub num">${inteiro(r.recebido)} recebidos</div></div>
@@ -209,6 +218,7 @@ async function telaMes(arg) {
       <div class="vidro kpi"><div class="rot">Saldo previsto no fim do mês</div><div class="val num ${r.previsto < 0 ? "coral" : "azul"}">${inteiro(r.previsto)}</div><div class="sub num">em conta: ${inteiro(r.em_conta)}</div></div>
     </div>
     ${avisos.length ? `<div class="faixa-aviso">${avisos.join("")}</div>` : ""}
+    ${avisoPendentes(d.pendentes, mes)}
     <div class="colunas">${listaHtml("ENTRADAS", d.entradas, "E", mes, r.entradas)}${listaHtml("SAÍDAS", d.saidas, "S", mes, r.saidas)}</div>`;
   tela.dataset.mes = mes;
   const campo = $(".editor input[name=valor]");
@@ -221,18 +231,26 @@ async function telaCartoes(arg) {
   const d = await api(`/api/cartoes?mes=${mes}`);
   cabecalho("Cartões", `${nomeMes(mes)} de ${mes.slice(0, 4)}`);
   navLinks(mes);
+  const falta = new Set(d.pendentes.map(p => p.cartao));
+  const comLimite = d.cartoes.filter(c => c.limite), semLimite = d.cartoes.length - comLimite.length;
+  const limTotal = comLimite.reduce((s, c) => s + c.limite, 0), limUsado = comLimite.reduce((s, c) => s + c.comprometido, 0);
+  const resumoLimite = !d.cartoes.length ? "" : `<div class="vidro faixa-limite"><span><span class="rot">Limite total</span> <strong class="num">${inteiro(limTotal)}</strong></span>
+      <span><span class="rot">Comprometido</span> <strong class="num">${inteiro(limUsado)}</strong></span>
+      <span><span class="rot">Livre</span> <strong class="num ${limTotal - limUsado < 0 ? "coral" : "verde"}">${inteiro(limTotal - limUsado)}</strong></span>
+      ${semLimite ? `<span class="nota">${semLimite} ${semLimite === 1 ? "cartão sem limite informado" : "cartões sem limite informado"}</span>` : ""}</div>`;
   const paineis = d.cartoes.map(c => {
     const usado = c.limite ? Math.min(100, Math.round(100 * c.comprometido / c.limite)) : 0;
     const total = c.total === null || c.total === undefined
-      ? `<div class="total vazio">sem fatura</div>` : `<div class="total num">${dinheiro(c.total)}</div>`;
+      ? `<div class="total vazio">sem fatura</div>` : `<div class="total num${c.pago ? " pago" : ""}">${dinheiro(c.total)}</div>`;
     const itens = c.itens.map(i => `<div class="item"><span class="d num">${i.data ? `${i.data.slice(8)}/${i.data.slice(5, 7)}` : ""}</span>
         <span class="n" title="${esc(i.descricao)}">${esc(i.descricao)}${i.parcela ? `<span class="p">${i.parcela} de ${i.total}</span>` : ""}</span>
         <span class="num">${dinheiro(i.valor)}${i.status === "manual" ? `<button class="x" data-excluir-compra="${esc(i.compra)}" aria-label="Excluir a compra ${esc(i.descricao)}">×</button>` : ""}</span></div>`).join("");
     return `<article class="vidro cartao">
       <div class="cab"><h3>${esc(c.nome)}</h3><span class="nota">${c.vence ? "vence " + dataCurta(c.vence) : ""}</span></div>
       ${total}
+      ${falta.has(c.id) ? '<div class="etiqueta-falta">Falta importar a fatura</div>' : ""}
       ${c.limite ? `<div class="barra-limite" title="Comprometido com este mês e os próximos"><i class="${usado > 80 ? "alto" : ""}" style="width:${usado}%"></i></div>
-        <div class="nota num">${inteiro(c.comprometido)} de ${inteiro(c.limite)} do limite · ${SITUACAO[c.situacao]}</div>` : `<div class="nota">${SITUACAO[c.situacao]}</div>`}
+        <div class="nota num">${inteiro(c.comprometido)} de ${inteiro(c.limite)} do limite · ${SITUACAO[c.situacao]}</div>` : `<div class="nota">limite não informado · ${SITUACAO[c.situacao]}</div>`}
       ${c.itens.length ? `<details><summary class="link" style="margin-top:8px;cursor:pointer">${c.itens.length} ${c.itens.length === 1 ? "item" : "itens"}</summary><div class="itens">${itens}</div></details>` : ""}
       <div class="rodape-cartao">
         ${c.fixa ? `<button class="marca" aria-pressed="${c.pago}" aria-label="Marcar a fatura ${esc(c.nome)} como paga" data-pago="fixa:${esc(c.fixa)}"></button><span class="nota">${c.pago ? "paga" : "marcar como paga"}</span>` : ""}
@@ -248,10 +266,11 @@ async function telaCartoes(arg) {
       <div class="vidro kpi"><div class="rot">Próximo mês, já assumido</div><div class="val num">${dinheiro(d.futuro[0].total)}</div><div class="sub">parcelas e compras lançadas</div></div>
       <div class="vidro kpi"><div class="rot">Próximos 6 meses</div><div class="val num">${dinheiro(d.futuro.reduce((s, f) => s + f.total, 0))}</div><div class="sub">soma das parcelas</div></div>
     </div>
+    ${avisoPendentes(d.pendentes, mes)}${resumoLimite}
     <div class="grade-cartoes">${paineis || '<div class="vidro bloco">Nenhum cartão ativo. Inclua um na tela Cadastro.</div>'}</div>
-    <div class="cab-lista" style="margin-top:22px"><h2>PARCELAS JÁ ASSUMIDAS NOS PRÓXIMOS MESES</h2></div>
+    <div class="cab-lista" style="margin-top:22px"><h2>PARCELAS JÁ ASSUMIDAS NOS PRÓXIMOS MESES (R$)</h2></div>
     <div class="vidro futuro">${d.futuro.map(f => `<div class="col"><div class="pilha"><i style="height:${Math.round(100 * f.total / maxF)}%"></i></div>
-      <div class="num">${inteiro(f.total)}</div><div>${ABREV[+f.mes.slice(5) - 1]}/${f.mes.slice(2, 4)}</div></div>`).join("")}</div>
+      <div class="num">${semCifra(f.total)}</div><div>${ABREV[+f.mes.slice(5) - 1]}/${f.mes.slice(2, 4)}</div></div>`).join("")}</div>
     <p class="nota" style="margin:10px 4px 0">Para importar faturas em PDF, use o atalho IMPORTAR FATURAS no computador.</p>`;
   tela.dataset.mes = mes;
 }
@@ -329,10 +348,10 @@ async function telaAplicacoes(arg) {
     </div>
     <div class="vidro bloco sem-pad tabela-wrap"><table>
       <thead><tr><th>APLICAÇÃO</th>${ABREV.map(a => `<th>${a.toUpperCase()}</th>`).join("")}</tr></thead>
-      <tbody>${d.aplicacoes.map(a => `<tr><td>${esc(a.nome)}</td>${a.saldos.map((v, i) => `<td class="num editavel${a.informado[i] ? "" : " herdado"}" data-aplic="${esc(a.id)}" data-mes="${d.meses[i]}" tabindex="0" title="Clique para informar o saldo de ${ABREV[i]}">${v ? inteiro(v) : "–"}</td>`).join("")}</tr>`).join("")
+      <tbody>${d.aplicacoes.map(a => `<tr><td>${esc(a.nome)}</td>${a.saldos.map((v, i) => `<td class="num editavel${a.informado[i] ? "" : " herdado"}" data-aplic="${esc(a.id)}" data-mes="${d.meses[i]}" tabindex="0" title="Clique para informar o saldo de ${ABREV[i]}">${v ? semCifra(v) : "–"}</td>`).join("")}</tr>`).join("")
         || `<tr><td colspan="13" class="nota">Nenhuma aplicação. Inclua a primeira abaixo.</td></tr>`}
-        <tr class="total"><td>Total</td>${d.totais.map(v => `<td class="num">${v ? inteiro(v) : "–"}</td>`).join("")}</tr></tbody></table></div>
-    <p class="nota" style="margin:-6px 4px 16px">O saldo repete o do mês anterior até você informar outro. Valores em cinza são repetidos. Para encerrar uma aplicação, informe 0.</p>
+        <tr class="total"><td>Total</td>${d.totais.map(v => `<td class="num">${v ? semCifra(v) : "–"}</td>`).join("")}</tr></tbody></table></div>
+    <p class="nota" style="margin:-6px 4px 16px">Valores da tabela em R$. O saldo repete o do mês anterior até você informar outro. Valores em cinza são repetidos. Para encerrar uma aplicação, informe 0.</p>
     <form class="vidro bloco campos" data-form="aplic">
       <label class="campo cresce">Nova aplicação<input name="nome" maxlength="50" required placeholder="CDB 110% CDI" autocomplete="off"></label>
       <button class="btn principal">Incluir</button><div class="erro" role="alert" style="flex-basis:100%"></div></form>`;
@@ -388,6 +407,8 @@ async function telaCadastro() {
     <div class="vidro bloco"><p>Tudo o que você lança é gravado na hora no arquivo <strong>financeiro.json</strong>, na pasta <strong>Aplicativos › Financeiro Vida</strong> do seu OneDrive, com uma cópia por dia na subpasta <strong>backups</strong>.</p>
       <p class="nota" style="margin-top:8px">Importar faturas em PDF e exportar para Excel são feitos no computador, pelos atalhos da pasta 02-PROGRAMAÇÃO MENSAL. Depois de importar, use "Recarregar dados".</p>
       <div class="acoes" style="margin-top:12px"><button class="btn" id="recarregar">Recarregar dados</button><span class="espaco"></span><button class="btn perigo" id="sair">Sair deste aparelho</button></div></div>`;
+  const foco = $("[data-foco]");
+  if (foco) foco.focus();
 }
 function formFixa(f) {
   const outras = cadastro.fixas.filter(x => x.id !== f.id);
@@ -411,7 +432,30 @@ function formFixa(f) {
     <div class="acoes"><button class="btn principal">Salvar</button><button type="button" class="btn" data-fechar>Cancelar</button>
       ${f.id && !f.fim ? `<span class="espaco"></span><button type="button" class="btn perigo" data-encerrar="${esc(f.id)}">Encerrar a partir do mês que vem</button>` : ""}</div></form>`;
 }
+function apagarCartaoHtml(c) {
+  const mes = cadastro.mes, quando = `${nomeMes(mes).toLowerCase()} de ${mes.slice(0, 4)}`;
+  if (apagando.passo === 2) {
+    return `<div class="editor confirma" role="alertdialog" aria-labelledby="t-apagar">
+      <h3 id="t-apagar">Confirma apagar o cartão ${esc(c.nome)}?</h3>
+      <p>Pela página não dá para desfazer. Para voltar atrás, só com a cópia diária do arquivo de dados, no computador.</p>
+      <div class="acoes"><button type="button" class="btn" data-apagar-cancelar data-foco>Cancelar</button><span class="espaco"></span>
+        <button type="button" class="btn perigo-cheio" data-apagar-definitivo="${esc(c.id)}">Apagar definitivamente</button></div></div>`;
+  }
+  const p = Banco.livro().previaApagarCartao(c.id, mes);
+  const total = p.faturas.reduce((s, f) => s + (f.total || 0), 0);
+  const MOSTRA = 4, resto = p.faturas.slice(MOSTRA);
+  const lista = p.faturas.slice(0, MOSTRA).map(f => `<li><span>${ABREV[+f.mes.slice(5) - 1]}/${f.mes.slice(0, 4)} · ${SITUACAO[f.situacao]}</span><span class="num">${dinheiro(f.total)}</span></li>`).join("")
+    + (resto.length ? `<li><span>mais ${resto.length} ${resto.length === 1 ? "mês" : "meses"}, até ${ABREV[+resto[resto.length - 1].mes.slice(5) - 1]}/${resto[resto.length - 1].mes.slice(0, 4)}</span><span class="num">${dinheiro(resto.reduce((s, f) => s + (f.total || 0), 0))}</span></li>` : "");
+  return `<div class="editor confirma" role="alertdialog" aria-labelledby="t-apagar">
+    <h3 id="t-apagar">Apagar o cartão ${esc(c.nome)}</h3>
+    <p><strong>O que sai,</strong> de ${quando} em diante: ${p.faturas.length ? `${p.faturas.length} fatura(s) e ${p.itens} item(ns), somando ${dinheiro(total)}.` : "nenhuma fatura ou parcela lançada."}</p>
+    ${lista ? `<ul class="sai">${lista}</ul>` : ""}
+    <p><strong>O que fica:</strong> as faturas e os saldos dos meses anteriores a ${quando}.</p>
+    <div class="acoes"><button type="button" class="btn" data-apagar-cancelar data-foco>Cancelar</button><span class="espaco"></span>
+      <button type="button" class="btn perigo" data-apagar-continuar>Continuar</button></div></div>`;
+}
 function formCartao(c) {
+  if (apagando && apagando.id === c.id) return apagarCartaoHtml(c);
   return `<form class="editor" data-form="cartao-cad" data-id="${esc(c.id || "")}">
     <div class="campos">
       <label class="campo cresce">Nome<input name="nome" value="${esc(c.nome || "")}" maxlength="40" required></label>
@@ -422,7 +466,8 @@ function formCartao(c) {
       <label class="campo cresce">Pasta das faturas (dentro de 03-FATURA CARTÕES)<input name="pasta" value="${esc(c.pasta || "")}" maxlength="60"></label>
       <label class="campo">Situação<select name="ativo"><option value="1"${c.ativo !== false ? " selected" : ""}>Ativo</option><option value=""${c.ativo === false ? " selected" : ""}>Inativo</option></select></label>
     </div><div class="erro" role="alert"></div>
-    <div class="acoes"><button class="btn principal">Salvar</button><button type="button" class="btn" data-fechar>Cancelar</button></div></form>`;
+    <div class="acoes"><button class="btn principal">Salvar</button><button type="button" class="btn" data-fechar>Cancelar</button>
+      ${c.id ? `<span class="espaco"></span><button type="button" class="btn perigo" data-apagar-cartao="${esc(c.id)}">Apagar cartão</button>` : ""}</div></form>`;
 }
 
 // ------------------------------------------------------------------ eventos
@@ -453,7 +498,17 @@ document.addEventListener("click", async e => {
     return redesenhar();
   }
   if ((el = alvo("[data-ir]"))) { const [tl, arg] = el.dataset.ir.split("/"); return ir(tl, arg); }
-  if (alvo("[data-fechar]")) { aberto = null; return redesenhar(); }
+  if (alvo("[data-fechar]")) { aberto = null; apagando = null; return redesenhar(); }
+  if ((el = alvo("[data-apagar-cartao]"))) { apagando = { id: el.dataset.apagarCartao, passo: 1 }; return redesenhar(); }
+  if (alvo("[data-apagar-cancelar]")) { apagando = null; return redesenhar(); }
+  if (alvo("[data-apagar-continuar]")) { if (apagando) apagando.passo = 2; return redesenhar(); }
+  if ((el = alvo("[data-apagar-definitivo]"))) {
+    if (!apagando || apagando.passo !== 2 || apagando.id !== el.dataset.apagarDefinitivo) return;   // só vale depois dos dois avisos
+    const id = apagando.id;
+    apagando = null;
+    if (await tentar(() => op("cartao_apagar", { id, mes: cadastro.mes }), "Cartão apagado. O histórico foi mantido.") !== undefined) aberto = null;
+    return redesenhar();
+  }
   if ((el = alvo("[data-excluir-avulso]"))) { if (confirm("Excluir este lançamento?")) { await tentar(() => op("avulso_excluir", { id: el.dataset.excluirAvulso }), "Lançamento excluído."); aberto = null; redesenhar(); } return; }
   if ((el = alvo("[data-ausente]"))) { await tentar(() => op("ausente", { fixa: el.dataset.ausente, mes: tela.dataset.mes, ausente: true }), "Conta retirada deste mês."); aberto = null; return redesenhar(); }
   if ((el = alvo("[data-desfazer]"))) { await tentar(() => op("valor", { fixa: el.dataset.desfazer, mes: tela.dataset.mes, valor: null, escopo: "mes" }), "Voltou ao valor automático."); aberto = null; return redesenhar(); }
@@ -475,13 +530,13 @@ document.addEventListener("click", async e => {
   }
   if ((el = alvo("td.editavel")) && !$("input", el)) return editarCelula(el);
   if ((el = alvo("[data-fixa]")) && !alvo(".editor")) { aberto = aberto === "cad:" + el.dataset.fixa ? null : "cad:" + el.dataset.fixa; return redesenhar(); }
-  if ((el = alvo("[data-cartao]")) && !alvo(".editor")) { aberto = aberto === "cartao:" + el.dataset.cartao ? null : "cartao:" + el.dataset.cartao; return redesenhar(); }
+  if ((el = alvo("[data-cartao]")) && !alvo(".editor")) { apagando = null; aberto = aberto === "cartao:" + el.dataset.cartao ? null : "cartao:" + el.dataset.cartao; return redesenhar(); }
   if ((el = alvo("[data-linha]")) && !alvo(".editor")) { aberto = aberto === el.dataset.linha ? null : el.dataset.linha; return redesenhar(); }
 });
 
 document.addEventListener("keydown", e => {
   if ((e.key === "Enter" || e.key === " ") && e.target.matches("[data-linha],[data-fixa],[data-cartao],tr.clicavel,td.editavel")) { e.preventDefault(); e.target.click(); }
-  if (e.key === "Escape" && aberto) { aberto = null; redesenhar(); }
+  if (e.key === "Escape" && aberto) { if (apagando) apagando = null; else aberto = null; redesenhar(); }
   if (!e.target.matches("input,select,textarea") && !e.ctrlKey && !e.altKey && !e.metaKey) {
     const r = rota();
     if ((r.tela === "mes" || r.tela === "cartoes") && (e.key === "ArrowLeft" || e.key === "ArrowRight")) ir(r.tela, somaMes(tela.dataset.mes, e.key === "ArrowLeft" ? -1 : 1));

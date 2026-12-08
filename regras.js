@@ -146,6 +146,52 @@ const Regras = (() => {
       return { total: tem ? dig : null, situacao: tem ? "digitada" : "vazia", itens: 0 };
     }
 
+    vencimentoDe(c, mes) {
+      const a = Number(mes.slice(0, 4)), m = Number(mes.slice(5, 7)), ultimo = diasNoMes(a, m);
+      return iso(a, m, Math.min(c.vencimento ? Math.trunc(c.vencimento) : ultimo, ultimo));
+    }
+    /* Dia em que fecha a fatura que vence em `mes`. Sem dia de fechamento no cadastro: 7 dias antes do vencimento. */
+    fechamentoDaFatura(c, mes) {
+      const venc = this.vencimentoDe(c, mes);
+      let a = Number(venc.slice(0, 4)), m = Number(venc.slice(5, 7));
+      const diaVenc = Number(venc.slice(8));
+      if (!c.fechamento) {
+        const t = new Date(Date.UTC(a, m - 1, diaVenc - 7));
+        return iso(t.getUTCFullYear(), t.getUTCMonth() + 1, t.getUTCDate());
+      }
+      const dia = Math.trunc(c.fechamento);
+      if (dia >= diaVenc) { if (m > 1) m -= 1; else { a -= 1; m = 12; } }   // fecha no mês anterior ao do vencimento
+      return iso(a, m, Math.min(dia, diasNoMes(a, m)));
+    }
+    /* Cartões ativos cuja fatura de `mes` já fechou e ainda não foi importada.
+       Total digitado conta como pendência; zero digitado quer dizer que não houve fatura no mês. */
+    faturasPendentes(mes) {
+      const cfg = this.db.config, desde = cfg.faturas_desde || cfg.inicio;
+      if (desde && mes < desde) return [];
+      const out = [];
+      for (const c of this.db.cartoes) {
+        if (!(c.ativo === undefined ? true : !!c.ativo)) continue;
+        const fat = this.fatura(c.id, mes);
+        if (fat.situacao === "importada" || (fat.situacao === "digitada" && !fat.total)) continue;
+        const fechou = this.fechamentoDaFatura(c, mes);
+        if (this.hoje < fechou) continue;
+        out.push({ cartao: c.id, nome: c.nome, vencimento: this.vencimentoDe(c, mes), fechou_em: fechou, situacao: fat.situacao });
+      }
+      return out.sort((x, y) => cmp([x.vencimento, x.nome], [y.vencimento, y.nome]));
+    }
+    /* O que sai ao apagar o cartão do mês `mes` em diante: faturas (com total) e número de itens. */
+    previaApagarCartao(id, mes) {
+      const c = this.db.cartoes.find(x => x.id === id);
+      if (!c || c.apagado) throw new ErroValor("cartão não encontrado");
+      mesOk(mes);
+      const meses = new Set();
+      let itens = 0;
+      for (const g of this._itens.values()) if (g.cartao === id && g.mes >= mes) { meses.add(g.mes); itens += g.itens.length; }
+      for (const m of Object.keys(this.db.faturas_digitadas[id] || {})) if (m >= mes) meses.add(m);
+      const faturas = [...meses].sort().map(m => { const f = this.fatura(id, m); return { mes: m, total: f.total, situacao: f.situacao }; });
+      return { nome: c.nome, faturas, itens };
+    }
+
     linhas(mes) {
       const out = { E: [], S: [] };
       const hoje = this.hoje;
@@ -201,7 +247,8 @@ const Regras = (() => {
       const l = this.linhas(mes);
       const vencidas = l.saidas.filter(x => x.vencida).map(x => x.descricao);
       const semFatura = l.saidas.filter(x => x.regra === "CARTAO" && (x.situacao === "vazia" || x.situacao === "prevista")).map(x => x.descricao);
-      return { mes, ...l, resumo: { ...this.resumo(mes), ...this.saldos(mes) }, avisos: { vencidas, sem_fatura: semFatura } };
+      return { mes, ...l, resumo: { ...this.resumo(mes), ...this.saldos(mes) }, avisos: { vencidas, sem_fatura: semFatura },
+               pendentes: this.faturasPendentes(mes) };
     }
     ano(ano) {
       const out = [];
@@ -233,7 +280,7 @@ const Regras = (() => {
         for (const grupo of this._itens.values()) if (grupo.mes === mm) for (const i of grupo.itens) valores.push(i.valor);
         futuro.push({ mes: mm, total: r2(soma(valores)) });
       }
-      return { mes, cartoes: paineis, total: r2(soma(paineis.map(p => p.total || 0))), futuro };
+      return { mes, cartoes: paineis, total: r2(soma(paineis.map(p => p.total || 0))), futuro, pendentes: this.faturasPendentes(mes) };
     }
 
     saldoAplic(apId, mes) {
@@ -266,7 +313,7 @@ const Regras = (() => {
         const valor = this.ativa(f, mes) ? this.valor(f, mes) : (this.ativa(f, prox) ? this.valor(f, prox) : null);
         return { ...f, valor: valor === undefined ? null : valor, ref_nome: ref ? ref.descricao : null, encerrada: !!(f.fim && f.fim < mes) };
       });
-      return { fixas, cartoes: this.db.cartoes, regras: REGRAS, config: this.db.config, mes };
+      return { fixas, cartoes: this.db.cartoes.filter(c => !c.apagado), regras: REGRAS, config: this.db.config, mes };
     }
     sugestoes() {
       const unicos = lado => [...new Set(this.db.avulsos.filter(a => a.lado === lado).map(a => a.descricao))].sort();
@@ -404,6 +451,19 @@ const Regras = (() => {
       if (novo) ops.fixa_salvar(db, { dados: { lado: "S", descricao: `CARTÃO ${nome}`.slice(0, 60), dia: c.vencimento, regra: "CARTAO", cartao: c.id } });
       return c.id;
     },
+    /* Apaga o cartão do mês `mes` em diante. Os meses anteriores ficam como estão. */
+    cartao_apagar(db, { id, mes }) {
+      mesOk(mes);
+      const c = db.cartoes.find(x => x.id === id);
+      if (!c || c.apagado) throw new ErroValor("cartão não encontrado");
+      const fim = somaMes(mes, -1);
+      Object.assign(c, { apagado: true, ativo: false, fim });
+      for (const f of db.fixas) if (f.regra === "CARTAO" && f.cartao === id && !(f.fim && f.fim < fim)) f.fim = fim;
+      db.itens = db.itens.filter(i => !(i.cartao === id && i.mes >= mes));
+      const dig = db.faturas_digitadas[id] || {};
+      for (const m of Object.keys(dig)) if (m >= mes) delete dig[m];
+      return null;
+    },
     aplic_nova(db, { nome }) {
       nome = texto(nome);
       if (!nome) throw new ErroValor("informe o nome da aplicação");
@@ -445,7 +505,7 @@ const Regras = (() => {
 
   const OBRIGATORIOS = { valor: ["fixa", "mes", "valor"], pago: ["tipo", "id", "mes", "pago"], data: ["fixa", "mes", "data"], ausente: ["fixa", "mes"],
     avulso_novo: ["mes", "lado", "descricao"], avulso_editar: ["id"], avulso_excluir: ["id"], compra_nova: ["cartao", "mes", "descricao", "valor_parcela"],
-    compra_excluir: ["compra"], fixa_salvar: ["dados"], cartao_salvar: ["dados"], aplic_nova: ["nome"], aplic_saldo: ["aplicacao", "mes", "valor"],
+    compra_excluir: ["compra"], fixa_salvar: ["dados"], cartao_salvar: ["dados"], cartao_apagar: ["id", "mes"], aplic_nova: ["nome"], aplic_saldo: ["aplicacao", "mes", "valor"],
     receber_novo: ["devedor", "descricao", "valor"], receber_marcar: ["id", "recebido"], receber_excluir: ["id"] };
 
   /* Aplica uma operação numa cópia dos dados. -> { db: novo, resultado }. O db recebido não é alterado. */

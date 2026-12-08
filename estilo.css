@@ -139,6 +139,8 @@ main { max-width: 1280px; margin: 0 auto; padding: 4px clamp(16px, 4vw, 44px) 80
 .linha .valor { font-weight: 560; text-align: right; }
 .linha .valor.vazio { color: var(--azul); font-weight: 500; font-size: .87rem; }
 .linha.paga .desc, .linha.paga .valor { color: var(--texto-3); }
+.linha.paga .valor, .cartao .total.pago { text-decoration: line-through; text-decoration-thickness: 1.5px; }
+.cartao .total.pago { color: var(--texto-3); }
 .marca { width: 24px; height: 24px; border-radius: 50%; border: 1.6px solid var(--texto-3); display: grid; place-items: center;
          transition: background .18s, border-color .18s, transform .18s cubic-bezier(.3, 1.6, .5, 1); flex: none; }
 .marca::after { content: ""; width: 6px; height: 11px; border: solid #fff; border-width: 0 2.2px 2.2px 0;
@@ -311,3 +313,18 @@ dialog ul { margin: 8px 0; padding-left: 18px; font-size: .9rem; color: var(--te
   .marca { position: relative; }
   .marca::before { content: ""; position: absolute; inset: -8px; border-radius: 50%; }
 }
+
+/* ---- aviso de fatura que falta importar, resumo de limites e confirmação de apagar cartão */
+.aviso-pendente { padding: 12px 16px; margin-bottom: 16px; border-left: 4px solid var(--ambar); font-size: .92rem; line-height: 1.45; }
+.aviso-pendente strong { color: var(--ambar); }
+.aviso-pendente .nota { display: block; margin-top: 4px; }
+.etiqueta-falta { display: inline-block; margin-top: 6px; padding: 3px 10px; border-radius: 999px; font-size: .78rem; font-weight: 600;
+                  background: var(--ambar-fundo); color: var(--ambar); }
+.faixa-limite { display: flex; flex-wrap: wrap; gap: 6px 22px; align-items: baseline; padding: 12px 16px; margin-bottom: 16px; font-size: .92rem; }
+.faixa-limite .rot { color: var(--texto-3); font-size: .82rem; }
+.editor.confirma { display: grid; gap: 10px; border-left: 4px solid var(--coral); }
+.editor.confirma h3 { font-size: 1rem; font-weight: 650; }
+.editor.confirma .sai { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: .9rem; }
+.editor.confirma .sai li { display: flex; justify-content: space-between; gap: 12px; }
+.btn.perigo-cheio { background: var(--coral); border-color: transparent; color: #fff; font-weight: 600; box-shadow: none; }
+@media (prefers-color-scheme: dark) { .btn.perigo-cheio { color: #2A0806; } }
