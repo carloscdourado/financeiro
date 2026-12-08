@@ -366,3 +366,7 @@ dialog ul { margin: 8px 0; padding-left: 18px; font-size: .9rem; color: var(--te
   .gasto .sel-cat, .gasto > .nota { grid-column: auto; }
 }
 @media (max-width: 760px) { .nav a { padding: 10px 6px; font-size: .78rem; } }   /* sete abas cabem em 375 px */
+
+/* ---- botão de tema claro/escuro: só no computador */
+.btn.tema { font-size: .85rem; padding-inline: 14px; }
+@media (max-width: 760px) { .btn.tema { display: none; } }
