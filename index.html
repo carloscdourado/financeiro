@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https:; style-src 'self' 'unsafe-inline'; img-src 'self' data:; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#E9EEF6" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0B0F18" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Financeiro">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icone-192.png">
+<link rel="apple-touch-icon" href="icone-180.png">
+<title>Financeiro</title>
+<link rel="stylesheet" href="estilo.css">
+</head>
+<body>
+<div class="fundo" aria-hidden="true"></div>
+<header class="topo">
+  <div class="titulo">
+    <div class="sobretitulo" id="sobretitulo"></div>
+    <h1 id="titulo">Financeiro</h1>
+  </div>
+  <span class="situacao" id="situacao" role="status" aria-live="polite" hidden></span>
+  <nav class="vidro pilula nav" id="nav" aria-label="Telas" hidden>
+    <a href="#/mes" data-tela="mes">Mês</a>
+    <a href="#/cartoes" data-tela="cartoes">Cartões</a>
+    <a href="#/ano" data-tela="ano">Ano</a>
+    <a href="#/aplicacoes" data-tela="aplicacoes"><span class="t-longo">Aplicações</span><span class="t-curto">Aplic.</span></a>
+    <a href="#/receber" data-tela="receber"><span class="t-longo">A receber</span><span class="t-curto">Receber</span></a>
+    <a href="#/cadastro" data-tela="cadastro">Cadastro</a>
+  </nav>
+</header>
+<main id="tela" tabindex="-1"></main>
+<div id="avisos" class="avisos" role="status" aria-live="polite"></div>
+<script src="config.js"></script>
+<script src="regras.js"></script>
+<script src="onedrive.js"></script>
+<script src="armazenamento.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
