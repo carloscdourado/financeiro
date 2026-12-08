@@ -149,7 +149,7 @@ function linhaHtml(l, mes) {
   const valor = l.valor === null || l.valor === undefined
     ? `<span class="valor vazio">informar</span>` : `<span class="valor num">${dinheiro(l.valor)}</span>`;
   const nomePago = l.lado === "E" ? "recebida" : "paga";
-  let h = `<div class="linha${l.pago ? " paga" : ""}${l.lado === "E" ? " lado-entrada" : ""}" data-linha="${esc(chave)}" role="button" tabindex="0" aria-expanded="${aberto === chave}">
+  let h = `<div class="linha${l.pago ? " paga" : ""}${l.lado === "E" ? " lado-entrada" : " lado-saida"}" data-linha="${esc(chave)}" role="button" tabindex="0" aria-expanded="${aberto === chave}">
     <button class="marca" aria-pressed="${l.pago}" aria-label="Marcar ${esc(bonito(l.descricao))} como ${nomePago}" data-pago="${esc(chave)}"></button>
     <div><div class="desc">${esc(bonito(l.descricao))}</div><div class="meta">${rotulo(l)}</div></div>${valor}</div>`;
   if (aberto === chave) h += editorHtml(l, mes);

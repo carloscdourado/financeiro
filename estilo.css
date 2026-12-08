@@ -142,6 +142,7 @@ main { max-width: 1280px; margin: 0 auto; padding: 4px clamp(16px, 4vw, 44px) 80
 .linha.paga .valor, .cartao .total.pago { text-decoration: line-through; text-decoration-thickness: 1.5px; }
 .cartao .total.pago { color: var(--texto-3); }
 /* entrada recebida: é dinheiro que entrou, então o valor não é riscado e fica em azul discreto */
+.linha.lado-saida:not(.paga) .valor:not(.vazio) { color: var(--coral); }   /* saída ainda não paga: vermelho */
 .linha.paga.lado-entrada .valor { color: var(--azul-recebido); text-decoration: none; }   /* não usar "entrada": é a tela de login */
 .marca { width: 24px; height: 24px; border-radius: 50%; border: 1.6px solid var(--texto-3); display: grid; place-items: center;
          transition: background .18s, border-color .18s, transform .18s cubic-bezier(.3, 1.6, .5, 1); flex: none; }
