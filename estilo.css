@@ -9,7 +9,7 @@
   --sombra: 0 10px 30px rgb(40 60 100 / .10), 0 1px 2px rgb(40 60 100 / .06);
   --texto: #15161A; --texto-2: rgb(40 44 56 / .68); --texto-3: rgb(40 44 56 / .46);
   --fio: rgb(40 44 56 / .11); --campo: rgb(255 255 255 / .85);
-  --azul: #0A6CF0; --azul-suave: rgb(10 108 240 / .12);
+  --azul: #0A6CF0; --azul-suave: rgb(10 108 240 / .12); --azul-recebido: #24528F;
   --verde: #14844F; --verde-cheio: #1FA565; --coral: #D23B3B; --ambar: #9A5B00; --ambar-fundo: rgb(255 190 60 / .22);
   --r-painel: 24px; --r-campo: 12px;
   color-scheme: light dark;
@@ -23,7 +23,7 @@
     --sombra: 0 14px 40px rgb(0 0 0 / .40), 0 1px 2px rgb(0 0 0 / .30);
     --texto: #F2F4F8; --texto-2: rgb(226 232 245 / .70); --texto-3: rgb(226 232 245 / .48);
     --fio: rgb(226 232 245 / .12); --campo: rgb(18 22 32 / .70);
-    --azul: #5AA2FF; --azul-suave: rgb(90 162 255 / .18);
+    --azul: #5AA2FF; --azul-suave: rgb(90 162 255 / .18); --azul-recebido: #8DB3E6;
     --verde: #4FD08F; --verde-cheio: #2FB573; --coral: #FF7B74; --ambar: #FFC766; --ambar-fundo: rgb(255 190 60 / .16);
   }
 }
@@ -141,6 +141,8 @@ main { max-width: 1280px; margin: 0 auto; padding: 4px clamp(16px, 4vw, 44px) 80
 .linha.paga .desc, .linha.paga .valor { color: var(--texto-3); }
 .linha.paga .valor, .cartao .total.pago { text-decoration: line-through; text-decoration-thickness: 1.5px; }
 .cartao .total.pago { color: var(--texto-3); }
+/* entrada recebida: é dinheiro que entrou, então o valor não é riscado e fica em azul discreto */
+.linha.paga.entrada .valor { color: var(--azul-recebido); text-decoration: none; }
 .marca { width: 24px; height: 24px; border-radius: 50%; border: 1.6px solid var(--texto-3); display: grid; place-items: center;
          transition: background .18s, border-color .18s, transform .18s cubic-bezier(.3, 1.6, .5, 1); flex: none; }
 .marca::after { content: ""; width: 6px; height: 11px; border: solid #fff; border-width: 0 2.2px 2.2px 0;

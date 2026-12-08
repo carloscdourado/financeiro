@@ -149,7 +149,7 @@ function linhaHtml(l, mes) {
   const valor = l.valor === null || l.valor === undefined
     ? `<span class="valor vazio">informar</span>` : `<span class="valor num">${dinheiro(l.valor)}</span>`;
   const nomePago = l.lado === "E" ? "recebida" : "paga";
-  let h = `<div class="linha${l.pago ? " paga" : ""}" data-linha="${esc(chave)}" role="button" tabindex="0" aria-expanded="${aberto === chave}">
+  let h = `<div class="linha${l.pago ? " paga" : ""}${l.lado === "E" ? " entrada" : ""}" data-linha="${esc(chave)}" role="button" tabindex="0" aria-expanded="${aberto === chave}">
     <button class="marca" aria-pressed="${l.pago}" aria-label="Marcar ${esc(bonito(l.descricao))} como ${nomePago}" data-pago="${esc(chave)}"></button>
     <div><div class="desc">${esc(bonito(l.descricao))}</div><div class="meta">${rotulo(l)}</div></div>${valor}</div>`;
   if (aberto === chave) h += editorHtml(l, mes);
@@ -443,7 +443,7 @@ async function telaReceber() {
   const d = await api("/api/receber");
   cabecalho("A receber", "O que outras pessoas devem");
   const devs = Object.entries(d.por_devedor);
-  const linha = r => `<div class="linha${r.recebido ? " paga" : ""}" style="cursor:default">
+  const linha = r => `<div class="linha entrada${r.recebido ? " paga" : ""}" style="cursor:default">
       <button class="marca" aria-pressed="${!!r.recebido}" aria-label="Marcar ${esc(r.descricao)} como recebido" data-recebido="${esc(r.id)}"></button>
       <div><div class="desc">${esc(bonito(r.devedor))} · ${esc(r.descricao)}</div><div class="meta">${r.mes ? `${ABREV[+r.mes.slice(5) - 1]}/${r.mes.slice(0, 4)}` : "sem mês"}${r.recebido && r.data_recebimento ? ` · recebido em ${dataCurta(r.data_recebimento)}` : ""}</div></div>
       <span class="valor num">${dinheiro(r.valor)} <button class="x" style="color:var(--texto-3);padding:0 2px 0 8px" data-excluir-receber="${esc(r.id)}" aria-label="Excluir ${esc(r.descricao)}">×</button></span></div>`;
