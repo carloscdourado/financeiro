@@ -13,6 +13,8 @@ const tela = $("#tela");
 let estado = null;      // /api/estado
 let aberto = null;      // linha com o editor aberto: "tipo:id"
 let apagando = null;    // cartão em processo de apagar: { id, passo: 1 ou 2 }
+let catAberta = null;   // tela Gastos: categoria com a lista de gastos aberta
+let lembrarCat = true;  // tela Gastos: ao classificar, lembrar para as próximas compras de mesma descrição
 
 // ------------------------------------------------------------------ utilidades
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -52,6 +54,7 @@ async function api(rota, corpo) {
     case "/api/estado": { const hoje = Regras.hojeIso(); return { hoje, mes_atual: mesAtual, inicio: Banco.db().config.inicio, sugestoes: l.sugestoes() }; }
     case "/api/mes": return l.mes(q.get("mes") || mesAtual);
     case "/api/cartoes": return l.cartoes(q.get("mes") || mesAtual);
+    case "/api/gastos": { const mes = q.get("mes") || mesAtual; return { ...l.categorias(mes), aberta: q.get("cat") ? l.gastosDaCategoria(mes, q.get("cat")) : [] }; }
     case "/api/ano": return { ano: +q.get("ano"), meses: l.ano(+q.get("ano")) };
     case "/api/aplicacoes": return l.aplicacoes(+q.get("ano"));
     case "/api/receber": return l.aReceber();
@@ -88,7 +91,7 @@ async function desenhar(manterRolagem = false) {
   document.querySelectorAll("#nav a").forEach(a => a.toggleAttribute("aria-current", false));
   const link = $(`#nav a[data-tela="${r.tela}"]`);
   if (link) link.setAttribute("aria-current", "page");
-  const telas = { mes: telaMes, cartoes: telaCartoes, ano: telaAno, aplicacoes: telaAplicacoes, receber: telaReceber, cadastro: telaCadastro };
+  const telas = { mes: telaMes, cartoes: telaCartoes, gastos: telaGastos, ano: telaAno, aplicacoes: telaAplicacoes, receber: telaReceber, cadastro: telaCadastro };
   if (!telas[r.tela]) return ir("mes");
   if (!manterRolagem) tela.innerHTML = `<div class="resumo">${'<div class="esqueleto"></div>'.repeat(4)}</div><div class="esqueleto alto"></div>`;
   try {
@@ -101,12 +104,13 @@ async function desenhar(manterRolagem = false) {
   }
 }
 const redesenhar = () => desenhar(true);
-window.addEventListener("hashchange", () => { aberto = null; apagando = null; desenhar(); });
+window.addEventListener("hashchange", () => { aberto = null; apagando = null; catAberta = null; desenhar(); });
 
 function cabecalho(titulo, sobre) { $("#titulo").textContent = titulo; $("#sobretitulo").textContent = sobre || ""; document.title = `${titulo} · Financeiro`; }
 function navLinks(mes) {  // os links do topo guardam o mês em que você está
   $('#nav a[data-tela="mes"]').href = `#/mes/${mes}`;
   $('#nav a[data-tela="cartoes"]').href = `#/cartoes/${mes}`;
+  $('#nav a[data-tela="gastos"]').href = `#/gastos/${mes}`;
   $('#nav a[data-tela="ano"]').href = `#/ano/${mes.slice(0, 4)}`;
   $('#nav a[data-tela="aplicacoes"]').href = `#/aplicacoes/${mes.slice(0, 4)}`;
 }
@@ -159,6 +163,7 @@ function editorHtml(l, mes) {
         <label class="campo cresce">Descrição<input name="descricao" value="${esc(l.descricao)}" maxlength="80" required></label>
         <label class="campo">Data<input name="data" type="date" value="${esc(l.data || "")}"></label>
         <label class="campo valor">Valor<input name="valor" inputmode="decimal" value="${l.valor == null ? "" : fmt.format(l.valor)}"></label>
+        ${l.lado === "S" ? (() => { const atual = (Banco.db().avulsos.find(a => a.id === l.id) || {}).categoria || ""; return `<label class="campo">Categoria<select name="categoria" data-antes="${esc(atual)}">${opcoesCategoria(categoriasDoBanco(), atual, "Automática")}</select></label>`; })() : ""}
       </div><div class="erro" role="alert"></div>
       <div class="acoes"><button class="btn principal">Salvar</button><button type="button" class="btn" data-fechar>Cancelar</button>
         <span class="espaco"></span><button type="button" class="btn perigo" data-excluir-avulso="${id}">Excluir</button></div></form>`;
@@ -192,6 +197,7 @@ function novoHtml(lado, mes) {
       <label class="campo cresce">Descrição<input name="descricao" maxlength="80" required list="sug-${lado}" autocomplete="off"></label>
       <label class="campo">Data<input name="data" type="date" value="${mes}-10" min="${somaMes(mes, -2)}-01"></label>
       <label class="campo valor">Valor<input name="valor" inputmode="decimal" autocomplete="off"></label>
+      ${lado === "S" ? `<label class="campo">Categoria<select name="categoria">${opcoesCategoria(categoriasDoBanco(), "", "Automática")}</select></label>` : ""}
       <button class="btn principal">Adicionar</button>
       <div class="erro" role="alert" style="flex-basis:100%"></div>
     </form><datalist id="sug-${lado}">${(estado.sugestoes[lado] || []).map(s => `<option value="${esc(s)}">`).join("")}</datalist></details>`;
@@ -285,6 +291,81 @@ function formCompra(cartao, mes) {
     <div class="erro" role="alert"></div>
     <div class="acoes"><button class="btn principal">Lançar</button><button type="button" class="btn" data-fechar-compra>Cancelar</button></div></form>`;
 }
+// ------------------------------------------------------------------ gastos por categoria
+function opcoesCategoria(opcoes, atual, vazio) {
+  return `<option value="">${vazio}</option>` + opcoes.map(o => `<option value="${esc(o.id)}"${o.id === atual ? " selected" : ""}>${esc(bonito(o.nome))}</option>`).join("");
+}
+function textoMeta(c) {       // sempre texto junto da cor: "82% do teto de R$ 1.000" ou "passou R$ 120 do teto de R$ 1.000"
+  if (!c.meta) return "";
+  const uso = c.valor / c.meta, cls = uso > 1 ? "estourou" : uso >= 0.8 ? "perto" : "";
+  const txt = uso > 1 ? `passou ${inteiro(c.valor - c.meta)} do teto de ${inteiro(c.meta)}`
+    : `${Math.round(uso * 100)}% do teto de ${inteiro(c.meta)}${uso >= 0.8 ? " · perto do teto" : ""}`;
+  return `<div class="meta-barra ${cls}" role="img" aria-label="${esc(txt)}"><i style="width:${Math.min(100, Math.round(uso * 100))}%"></i></div>
+    <div class="meta-texto ${cls}">${txt}</div>`;
+}
+function textoMedia(c, meses) {
+  if (c.media3 === null || c.media3 === undefined || !meses) return "";
+  const quando = meses === 1 ? "do mês anterior" : `da média de ${meses} meses`;
+  if (Math.abs(c.variacao) < 1) return `igual ${meses === 1 ? "ao mês anterior" : "à média de " + meses + " meses"}`;
+  return c.variacao > 0 ? `<span class="acima">▲ ${inteiro(c.variacao)} acima ${quando}</span>` : `<span class="abaixo">▼ ${inteiro(-c.variacao)} abaixo ${quando}</span>`;
+}
+function gastoHtml(g, opcoes, classificavel) {
+  const sel = classificavel && g.tipo !== "fatura"
+    ? `<select class="sel-cat" aria-label="Categoria de ${esc(g.descricao)}" data-classificar="${esc(g.tipo)}" data-id="${esc(g.id)}">${opcoesCategoria(opcoes, g.categoria, g.categoria === "sem" ? "Escolher…" : "Automática")}</select>`
+    : `<span class="nota">importe a fatura para ver o detalhe</span>`;
+  return `<div class="gasto"><div class="g-texto"><div class="desc" title="${esc(g.descricao)}">${esc(bonito(g.descricao))}</div><div class="meta">${esc(bonito(g.origem))}</div></div>
+    <span class="valor num">${dinheiro(g.valor)}</span>${sel}</div>`;
+}
+const lembrarHtml = () => `<label class="lembrar"><input type="checkbox" id="lembrar-cat"${lembrarCat ? " checked" : ""}> Lembrar para as próximas compras com a mesma descrição</label>`;
+async function telaGastos(arg) {
+  const mes = mesValido(arg);
+  const d = await api(`/api/gastos?mes=${mes}${catAberta ? "&cat=" + encodeURIComponent(catAberta) : ""}`);
+  cabecalho("Gastos", `${nomeMes(mes)} de ${mes.slice(0, 4)}`);
+  navLinks(mes);
+  const semCat = d.linhas.find(c => c.id === "sem"), maior = d.linhas.find(c => c.id !== "sem" && c.valor > 0);
+  const comMeta = d.linhas.filter(c => c.meta), dentro = comMeta.filter(c => c.valor <= c.meta).length;
+  const maxV = Math.max(1, ...d.linhas.map(c => c.valor));
+  const linhaCat = c => {
+    const abertaAqui = catAberta === c.id;
+    const pct = d.total > 0 ? Math.round(100 * c.valor / d.total) : 0;
+    const detalhe = [`${c.itens} ${c.itens === 1 ? "gasto" : "gastos"}`, `${pct}% das saídas`, textoMedia(c, d.meses_da_media)].filter(Boolean).join(" · ");
+    let h = `<div class="linha cat${abertaAqui ? " aberta" : ""}" data-cat="${esc(c.id)}" role="button" tabindex="0" aria-expanded="${abertaAqui}">
+      <div class="c-topo"><div class="desc">${esc(bonito(c.nome))}</div><span class="valor num">${dinheiro(c.valor)}</span></div>
+      <div class="c-barra"><i style="width:${Math.max(0, Math.round(100 * c.valor / maxV))}%"></i></div>
+      <div class="meta">${detalhe}</div>${textoMeta(c)}</div>`;
+    if (abertaAqui) {
+      const editavel = c.id !== "sem" && c.id !== "cartao";
+      h += `<div class="editor cat-detalhe">
+        ${editavel ? `<form class="campos" data-form="categoria" data-id="${esc(c.id)}">
+          <label class="campo cresce">Nome<input name="nome" value="${esc(c.nome)}" maxlength="40" required></label>
+          <label class="campo valor">Teto mensal<input name="meta" inputmode="decimal" value="${c.meta ? fmt.format(c.meta) : ""}" placeholder="sem teto" autocomplete="off"></label>
+          <button class="btn principal">Salvar</button><div class="erro" role="alert" style="flex-basis:100%"></div></form>` : ""}
+        ${c.id === "cartao" ? "" : lembrarHtml()}
+        <div class="gastos">${d.aberta.map(g => gastoHtml(g, d.opcoes, true)).join("") || '<div class="nota">Nenhum gasto nesta categoria neste mês.</div>'}</div>
+        <div class="acoes"><button type="button" class="btn" data-fechar-cat>Fechar</button></div></div>`;
+    }
+    return h;
+  };
+  tela.innerHTML = `${barraMes("gastos", mes, `<a class="btn" href="#/mes/${mes}">Voltar ao mês</a>`)}
+    <div class="resumo">
+      <div class="vidro kpi"><div class="rot">Saídas do mês</div><div class="val num coral">${inteiro(d.total)}</div><div class="sub">${d.linhas.reduce((s, c) => s + c.itens, 0)} gastos</div></div>
+      <div class="vidro kpi"><div class="rot">A classificar</div><div class="val num ${semCat && semCat.valor ? "" : "verde"}">${inteiro(semCat ? semCat.valor : 0)}</div><div class="sub">${semCat ? semCat.itens : 0} gasto(s) sem categoria</div></div>
+      <div class="vidro kpi"><div class="rot">Maior categoria</div><div class="val num">${maior ? inteiro(maior.valor) : "–"}</div><div class="sub">${maior ? esc(bonito(maior.nome)) : "nada lançado"}</div></div>
+      <div class="vidro kpi"><div class="rot">Tetos</div><div class="val num ${comMeta.length && dentro < comMeta.length ? "coral" : ""}">${comMeta.length ? `${dentro} de ${comMeta.length}` : "–"}</div><div class="sub">${comMeta.length ? "categorias dentro do teto" : "nenhum teto definido"}</div></div>
+    </div>
+    ${semCat && semCat.itens && catAberta !== "sem" ? `<div class="vidro aviso-pendente" role="status"><strong>${semCat.itens} ${semCat.itens === 1 ? "gasto sem categoria" : "gastos sem categoria"}</strong> (${dinheiro(semCat.valor)}).
+      <button class="link" data-cat="sem">Classificar agora</button></div>` : ""}
+    <div class="cab-lista"><h2>POR CATEGORIA</h2><span class="num">${dinheiro(d.total)}</span></div>
+    <div class="vidro lista">${d.linhas.map(linhaCat).join("") || '<div class="vazio-lista">Nenhuma saída lançada neste mês.</div>'}</div>
+    ${d.meses_da_media ? "" : `<p class="nota" style="margin:10px 4px 0">A comparação com meses anteriores aparece quando houver um mês anterior com todas as faturas detalhadas.</p>`}
+    <div class="cab-lista" style="margin-top:22px"><h2>NOVA CATEGORIA</h2></div>
+    <form class="vidro bloco campos" data-form="categoria">
+      <label class="campo cresce">Nome<input name="nome" maxlength="40" required autocomplete="off"></label>
+      <label class="campo valor">Teto mensal<input name="meta" inputmode="decimal" placeholder="opcional" autocomplete="off"></label>
+      <button class="btn principal">Incluir</button><div class="erro" role="alert" style="flex-basis:100%"></div></form>`;
+  tela.dataset.mes = mes;
+}
+
 // ------------------------------------------------------------------ ano
 async function telaAno(arg) {
   const ano = /^\d{4}$/.test(arg || "") ? +arg : +estado.mes_atual.slice(0, 4);
@@ -410,6 +491,7 @@ async function telaCadastro() {
   const foco = $("[data-foco]");
   if (foco) foco.focus();
 }
+const categoriasDoBanco = () => [...(Banco.db().categorias || [])].sort((a, b) => a.nome < b.nome ? -1 : a.nome > b.nome ? 1 : 0);
 function formFixa(f) {
   const outras = cadastro.fixas.filter(x => x.id !== f.id);
   const opc = (v, sel, txt) => `<option value="${esc(v)}"${v === sel ? " selected" : ""}>${esc(txt)}</option>`;
@@ -427,6 +509,7 @@ function formFixa(f) {
       <label class="campo">Início<input name="inicio" type="month" value="${esc(f.inicio || "")}"></label>
       <label class="campo">Fim<input name="fim" type="month" value="${esc(f.fim || "")}"></label>
       <label class="campo curto">1ª parcela nº<input name="parcela_inicial" type="number" min="1" value="${f.parcela_inicial ?? ""}"></label>
+      ${f.lado === "S" ? `<label class="campo">Categoria<select name="categoria" data-antes="${esc(f.categoria || "")}">${opcoesCategoria(categoriasDoBanco(), f.categoria, "Automática")}</select></label>` : ""}
     </div><p class="nota">Deixe o valor vazio para não mudar. "% ou taxa" vale para reajuste (0,9) e percentual (4,5). Use # na descrição para numerar parcelas.</p>
     <div class="erro" role="alert"></div>
     <div class="acoes"><button class="btn principal">Salvar</button><button type="button" class="btn" data-fechar>Cancelar</button>
@@ -498,6 +581,8 @@ document.addEventListener("click", async e => {
     return redesenhar();
   }
   if ((el = alvo("[data-ir]"))) { const [tl, arg] = el.dataset.ir.split("/"); return ir(tl, arg); }
+  if (alvo("[data-fechar-cat]")) { catAberta = null; return redesenhar(); }
+  if ((el = alvo("[data-cat]")) && !alvo(".editor")) { catAberta = catAberta === el.dataset.cat ? null : el.dataset.cat; return redesenhar(); }
   if (alvo("[data-fechar]")) { aberto = null; apagando = null; return redesenhar(); }
   if ((el = alvo("[data-apagar-cartao]"))) { apagando = { id: el.dataset.apagarCartao, passo: 1 }; return redesenhar(); }
   if (alvo("[data-apagar-cancelar]")) { apagando = null; return redesenhar(); }
@@ -534,12 +619,24 @@ document.addEventListener("click", async e => {
   if ((el = alvo("[data-linha]")) && !alvo(".editor")) { aberto = aberto === el.dataset.linha ? null : el.dataset.linha; return redesenhar(); }
 });
 
+document.addEventListener("change", async e => {
+  const t = e.target;
+  if (t.id === "lembrar-cat") { lembrarCat = t.checked; return; }
+  if (t.matches("select[data-classificar]")) {
+    const categoria = t.value || null;
+    await tentar(() => op("categoria_definir", { tipo: t.dataset.classificar, id: t.dataset.id, categoria, lembrar: lembrarCat && !!categoria }),
+      categoria ? (lembrarCat ? "Classificado. As próximas iguais entram na mesma categoria." : "Classificado.") : "Voltou à classificação automática.");
+    return redesenhar();
+  }
+});
+
 document.addEventListener("keydown", e => {
-  if ((e.key === "Enter" || e.key === " ") && e.target.matches("[data-linha],[data-fixa],[data-cartao],tr.clicavel,td.editavel")) { e.preventDefault(); e.target.click(); }
+  if ((e.key === "Enter" || e.key === " ") && e.target.matches("[data-linha],[data-fixa],[data-cartao],[data-cat].linha,tr.clicavel,td.editavel")) { e.preventDefault(); e.target.click(); }
   if (e.key === "Escape" && aberto) { if (apagando) apagando = null; else aberto = null; redesenhar(); }
+  else if (e.key === "Escape" && catAberta && !e.target.matches("select")) { catAberta = null; redesenhar(); }
   if (!e.target.matches("input,select,textarea") && !e.ctrlKey && !e.altKey && !e.metaKey) {
     const r = rota();
-    if ((r.tela === "mes" || r.tela === "cartoes") && (e.key === "ArrowLeft" || e.key === "ArrowRight")) ir(r.tela, somaMes(tela.dataset.mes, e.key === "ArrowLeft" ? -1 : 1));
+    if ((r.tela === "mes" || r.tela === "cartoes" || r.tela === "gastos") && (e.key === "ArrowLeft" || e.key === "ArrowRight")) ir(r.tela, somaMes(tela.dataset.mes, e.key === "ArrowLeft" ? -1 : 1));
   }
 });
 
@@ -566,18 +663,33 @@ document.addEventListener("submit", async e => {
   if (tipo === "avulso") {
     const v = valorDoForm(form);
     if (v === undefined) return;
-    return enviar(() => op("avulso_editar", { id: form.dataset.id, descricao: F.descricao.value, valor: v, data: F.data.value || null }), "Lançamento gravado.");
+    return enviar(async () => {
+      await op("avulso_editar", { id: form.dataset.id, descricao: F.descricao.value, valor: v, data: F.data.value || null });
+      if (F.categoria && F.categoria.value !== F.categoria.dataset.antes) await op("categoria_definir", { tipo: "avulso", id: form.dataset.id, categoria: F.categoria.value || null });
+      return true;
+    }, "Lançamento gravado.");
   }
   if (tipo === "novo") {
     const v = valorDoForm(form, "valor", true);
     if (v === undefined) return;
-    const ok = await enviar(() => op("avulso_novo", { mes, lado: form.dataset.lado, descricao: F.descricao.value, data: F.data.value || null, valor: v }), "Lançamento incluído.");
+    await enviar(async () => {
+      const id = await op("avulso_novo", { mes, lado: form.dataset.lado, descricao: F.descricao.value, data: F.data.value || null, valor: v });
+      if (F.categoria && F.categoria.value) await op("categoria_definir", { tipo: "avulso", id, categoria: F.categoria.value });
+      return id;
+    }, "Lançamento incluído.");
     return;
   }
   if (tipo === "compra") {
     const v = valorDoForm(form, "valor", true);
     if (v === undefined) return;
     return enviar(() => op("compra_nova", { cartao: form.dataset.cartao, mes, descricao: F.descricao.value, valor_parcela: v, parcelas: +F.parcelas.value || 1, data: F.data.value || null }), "Compra lançada.");
+  }
+  if (tipo === "categoria") {
+    const meta = valorDoForm(form, "meta");
+    if (meta === undefined) return;
+    try { await op("categoria_salvar", { dados: { id: form.dataset.id || undefined, nome: F.nome.value, meta } }); }
+    catch (err) { return erroForm(form, err.message); }
+    avisar(form.dataset.id ? "Categoria gravada." : "Categoria incluída."); return redesenhar();
   }
   if (tipo === "aplic") return enviar(() => op("aplic_nova", { nome: F.nome.value }), "Aplicação incluída. Clique num mês para informar o saldo.");
   if (tipo === "receber") {
@@ -594,7 +706,11 @@ document.addEventListener("submit", async e => {
                     inicio: F.inicio.value || null, fim: F.fim.value || null, parcela_inicial: F.parcela_inicial.value || null };
     if (dados.regra === "CARTAO" && !dados.cartao) return erroForm(form, "Escolha o cartão.");
     if ((dados.regra === "PERCENTUAL" || dados.regra === "IGUAL") && !dados.ref) return erroForm(form, "Escolha a conta de origem.");
-    return enviar(() => op("fixa_salvar", { dados, mes_valor: v === null ? null : (dados.inicio && dados.inicio > cadastro.mes ? dados.inicio : cadastro.mes) }), "Conta gravada.");
+    return enviar(async () => {
+      const id = await op("fixa_salvar", { dados, mes_valor: v === null ? null : (dados.inicio && dados.inicio > cadastro.mes ? dados.inicio : cadastro.mes) });
+      if (F.categoria && F.categoria.value !== F.categoria.dataset.antes) await op("categoria_definir", { tipo: "fixa", id, categoria: F.categoria.value || null });
+      return id;
+    }, "Conta gravada.");
   }
   if (tipo === "cartao-cad") {
     const lim = valorDoForm(form, "limite");

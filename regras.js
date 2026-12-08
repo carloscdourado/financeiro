@@ -9,6 +9,9 @@ const Regras = (() => {
   const REGRAS = ["REPETE", "REAJUSTE", "PERCENTUAL", "IGUAL", "CARTAO", "DIGITADO"];
   const EDITAVEIS = ["REPETE", "REAJUSTE", "DIGITADO"];
 
+  const SEM_CATEGORIA = "sem", CARTAO_SEM_DETALHE = "cartao";   // categorias calculadas, que não ficam gravadas
+  const NOMES_FIXOS = { sem: "A classificar", cartao: "Cartão sem detalhe" };
+
   class ErroValor extends Error {}                       // entrada inválida: nada é alterado
 
   // ---------------------------------------------------------------- números e meses
@@ -31,6 +34,11 @@ const Regras = (() => {
   const iso = (a, m, d) => `${String(a).padStart(4, "0")}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
   const hojeIso = () => { const d = new Date(); return iso(d.getFullYear(), d.getMonth() + 1, d.getDate()); };
   const vazio = v => v === null || v === undefined || v === "";
+  /* Maiúsculas, sem acento e com espaços simples: é assim que as regras de categoria comparam descrições. */
+  function normalizar(txt) {
+    const t = [...String(txt || "").normalize("NFKD")].filter(ch => ch.codePointAt(0) < 128).join("");
+    return t.toUpperCase().replace(/\s+/g, " ").trim();
+  }
 
   function novoDb() {
     return { versao: 1, seq: 0, config: { saldo_inicial: 0, inicio: "2026-01" },
@@ -84,6 +92,9 @@ const Regras = (() => {
         this._itens.get(k).itens.push(it);
       }
       this._resumos = {};
+      this._cats = new Map((db.categorias || []).map(c => [c.id, c]));
+      this._catDaDescricao = new Map();
+      this._totaisCat = new Map();
     }
 
     ativa(f, mes) {
@@ -283,6 +294,77 @@ const Regras = (() => {
       return { mes, cartoes: paineis, total: r2(soma(paineis.map(p => p.total || 0))), futuro, pendentes: this.faturasPendentes(mes) };
     }
 
+    /* Categoria de um gasto: a escolhida para ele; senão a da primeira regra que casa com a descrição; senão "sem". */
+    categoriaDe(reg) {
+      if (reg.categoria && this._cats.has(reg.categoria)) return reg.categoria;
+      const d = normalizar(reg.descricao);
+      if (!this._catDaDescricao.has(d)) {
+        let achada = SEM_CATEGORIA;
+        for (const r of this.db.regras_cat || []) if (r.texto && d.includes(r.texto) && this._cats.has(r.categoria)) { achada = r.categoria; break; }
+        this._catDaDescricao.set(d, achada);
+      }
+      return this._catDaDescricao.get(d);
+    }
+    /* Todas as saídas do mês, uma por gasto. Fatura só com o total entra como "Cartão sem detalhe". */
+    gastos(mes) {
+      const avulsos = new Map(this.db.avulsos.map(a => [a.id, a]));
+      const nomeCartao = new Map(this.db.cartoes.map(c => [c.id, c.nome]));
+      const out = [];
+      for (const l of this.linhas(mes).saidas) {
+        const temValor = l.valor !== null && l.valor !== undefined;
+        if (l.tipo === "avulso") {
+          if (temValor) out.push({ tipo: "avulso", id: l.id, descricao: l.descricao, valor: l.valor, categoria: this.categoriaDe(avulsos.get(l.id)), origem: "avulso" });
+        } else if (l.regra === "CARTAO") {
+          const origem = nomeCartao.has(l.cartao) ? nomeCartao.get(l.cartao) : "cartão";
+          const g = this._itens.get(`${l.cartao}|${mes}`);
+          const itens = [...(g ? g.itens : [])].sort((x, y) => cmp([x.data || "", x.descricao, String(x.id)], [y.data || "", y.descricao, String(y.id)]));
+          for (const i of itens) out.push({ tipo: "item", id: i.id, descricao: i.descricao, valor: i.valor, categoria: this.categoriaDe(i), origem });
+          if (!itens.length && temValor) out.push({ tipo: "fatura", id: l.id, descricao: l.descricao, valor: l.valor, categoria: CARTAO_SEM_DETALHE, origem });
+        } else if (temValor) {
+          out.push({ tipo: "fixa", id: l.id, descricao: l.descricao, valor: l.valor, categoria: this.categoriaDe(this.fixas[l.id]), origem: "conta fixa" });
+        }
+      }
+      return out;
+    }
+    _totaisPorCategoria(mes) {
+      if (!this._totaisCat.has(mes)) {
+        const tot = new Map();
+        for (const g of this.gastos(mes)) {
+          if (!tot.has(g.categoria)) tot.set(g.categoria, [0, 0]);
+          const t = tot.get(g.categoria);
+          t[0] += g.valor; t[1] += 1;
+        }
+        for (const t of tot.values()) t[0] = r2(t[0]);
+        this._totaisCat.set(mes, tot);
+      }
+      return this._totaisCat.get(mes);
+    }
+    /* Resumo das saídas do mês por categoria, com a meta e a média dos 3 meses anteriores.
+       Mês anterior com fatura só de total fica fora da média (a divisão por categoria dele está incompleta). */
+    categorias(mes) {
+      const tot = this._totaisPorCategoria(mes);
+      const ini = this.db.config.inicio || mes;
+      const anteriores = [1, 2, 3].map(k => somaMes(mes, -k)).filter(m => m >= ini && !this._totaisPorCategoria(m).has(CARTAO_SEM_DETALHE));
+      const cats = this.db.categorias || [];
+      const ids = new Set([...tot.keys(), ...cats.filter(c => c.meta).map(c => c.id)]);
+      const linhas = [];
+      for (const cid of ids) {
+        const [valor, n] = tot.get(cid) || [0, 0];
+        const c = this._cats.get(cid);
+        const media = anteriores.length ? r2(soma(anteriores.map(m => (this._totaisPorCategoria(m).get(cid) || [0, 0])[0])) / anteriores.length) : null;
+        linhas.push({ id: cid, nome: c ? c.nome : NOMES_FIXOS[cid], valor, itens: n, meta: c && c.meta ? c.meta : null,
+                      media3: media, variacao: media === null ? null : r2(valor - media) });
+      }
+      linhas.sort((x, y) => cmp([-x.valor, x.nome], [-y.valor, y.nome]));
+      const gastos = this.gastos(mes);
+      const fila = gastos.filter(g => g.categoria === SEM_CATEGORIA).sort((x, y) => cmp([-x.valor, x.descricao, String(x.id)], [-y.valor, y.descricao, String(y.id)]));
+      const opcoes = [...cats].sort((x, y) => cmp([x.nome], [y.nome])).map(c => ({ id: c.id, nome: c.nome }));
+      return { mes, total: r2(soma(gastos.map(g => g.valor))), linhas, a_classificar: fila, meses_da_media: anteriores.length, opcoes };
+    }
+    gastosDaCategoria(mes, categoria) {
+      return this.gastos(mes).filter(g => g.categoria === categoria).sort((x, y) => cmp([-x.valor, x.descricao, String(x.id)], [-y.valor, y.descricao, String(y.id)]));
+    }
+
     saldoAplic(apId, mes) {
       const inf = this.db.saldos_aplic[apId] || {};
       let m0 = null;
@@ -464,6 +546,36 @@ const Regras = (() => {
       for (const m of Object.keys(dig)) if (m >= mes) delete dig[m];
       return null;
     },
+    /* Escolhe a categoria de um gasto ("item", "fixa" ou "avulso"). Vazia volta ao automático.
+       Com `lembrar`, cria a regra que classifica igual os outros gastos de mesma descrição. */
+    categoria_definir(db, { tipo, id, categoria, lembrar = false }) {
+      const listas = new Map([["item", db.itens], ["fixa", db.fixas], ["avulso", db.avulsos]]);
+      if (!listas.has(tipo)) throw new ErroValor("este gasto não pode ser classificado");
+      const reg = listas.get(tipo).find(r => r.id === id);
+      if (!reg) throw new ErroValor("gasto não encontrado");
+      categoria = categoria || null;
+      if (categoria !== null && !(db.categorias || []).some(c => c.id === categoria)) throw new ErroValor("categoria não encontrada");
+      const txt = normalizar(reg.descricao);
+      if (lembrar && (categoria === null || !txt)) throw new ErroValor("para lembrar, escolha uma categoria");
+      if (categoria === null) { delete reg.categoria; return null; }
+      reg.categoria = categoria;
+      if (lembrar) db.regras_cat = [{ texto: txt, categoria }, ...(db.regras_cat || []).filter(r => r.texto !== txt)];
+      return null;
+    },
+    /* Cria (sem id) ou altera uma categoria: nome e meta mensal (vazia ou zero = sem meta). */
+    categoria_salvar(db, { dados }) {
+      const nome = String(dados.nome || "").replace(/\s+/g, " ").trim();
+      const meta = num(dados.meta, "meta");
+      if (!nome) throw new ErroValor("informe o nome da categoria");
+      if (meta !== null && meta < 0) throw new ErroValor("meta não pode ser negativa");
+      if (!db.categorias) db.categorias = [];
+      let c = dados.id ? db.categorias.find(x => x.id === dados.id) : null;
+      if (dados.id && !c) throw new ErroValor("categoria não encontrada");
+      if (db.categorias.some(o => normalizar(o.nome) === normalizar(nome) && o !== c)) throw new ErroValor("já existe uma categoria com esse nome");
+      if (!c) { c = { id: novoId(db, "g") }; db.categorias.push(c); }
+      Object.assign(c, { nome: nome.slice(0, 40), meta: meta || null });
+      return c.id;
+    },
     aplic_nova(db, { nome }) {
       nome = texto(nome);
       if (!nome) throw new ErroValor("informe o nome da aplicação");
@@ -505,7 +617,7 @@ const Regras = (() => {
 
   const OBRIGATORIOS = { valor: ["fixa", "mes", "valor"], pago: ["tipo", "id", "mes", "pago"], data: ["fixa", "mes", "data"], ausente: ["fixa", "mes"],
     avulso_novo: ["mes", "lado", "descricao"], avulso_editar: ["id"], avulso_excluir: ["id"], compra_nova: ["cartao", "mes", "descricao", "valor_parcela"],
-    compra_excluir: ["compra"], fixa_salvar: ["dados"], cartao_salvar: ["dados"], cartao_apagar: ["id", "mes"], aplic_nova: ["nome"], aplic_saldo: ["aplicacao", "mes", "valor"],
+    compra_excluir: ["compra"], fixa_salvar: ["dados"], cartao_salvar: ["dados"], cartao_apagar: ["id", "mes"], categoria_definir: ["tipo", "id", "categoria"], categoria_salvar: ["dados"], aplic_nova: ["nome"], aplic_saldo: ["aplicacao", "mes", "valor"],
     receber_novo: ["devedor", "descricao", "valor"], receber_marcar: ["id", "recebido"], receber_excluir: ["id"] };
 
   /* Aplica uma operação numa cópia dos dados. -> { db: novo, resultado }. O db recebido não é alterado. */
@@ -517,7 +629,7 @@ const Regras = (() => {
     return { db: copia, resultado };
   }
 
-  return { REGRAS, ErroValor, Livro, operar, novoDb, r2, idx, deIdx, somaMes, mesDe, hojeIso };
+  return { REGRAS, ErroValor, Livro, operar, novoDb, r2, idx, deIdx, somaMes, mesDe, hojeIso, normalizar };
 })();
 
 if (typeof module !== "undefined") module.exports = Regras;
