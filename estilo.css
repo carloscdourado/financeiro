@@ -2,7 +2,7 @@
    É uma aproximação para a web (backdrop-filter + bordas e brilhos em camadas), não o material oficial da Apple.
    Regra de cantos: painéis 24px, campos 12px, controles em pílula. Uma cor de destaque: azul. */
 :root {
-  --fundo: #E9EEF6;
+  --fundo: #E9EEF6; --topo: #D3E2FA;   /* --topo: cor do alto da página e da área do relógio no celular */
   --fundo-a: #CFE0FA; --fundo-b: #F6D9E6; --fundo-c: #D9F0E4;
   --vidro: rgb(255 255 255 / .58); --vidro-forte: rgb(255 255 255 / .82);
   --borda-vidro: rgb(255 255 255 / .75); --brilho: rgb(255 255 255 / .9);
@@ -16,7 +16,7 @@
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --fundo: #0B0F18;
+    --fundo: #0B0F18; --topo: #12284E;
     --fundo-a: #14305C; --fundo-b: #3B1B3F; --fundo-c: #0F3A33;
     --vidro: rgb(40 46 62 / .52); --vidro-forte: rgb(44 50 68 / .86);
     --borda-vidro: rgb(255 255 255 / .14); --brilho: rgb(255 255 255 / .16);
@@ -31,21 +31,24 @@
 [hidden] { display: none !important; }
 html { font-size: 15px; }
 body {
-  margin: 0; min-height: 100dvh; background: var(--fundo); color: var(--texto);
+  margin: 0; min-height: 100dvh; background: var(--topo); color: var(--texto);
   font-family: "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
   line-height: 1.4; -webkit-font-smoothing: antialiased;
 }
 .fundo {
   position: fixed; inset: 0; z-index: -1; pointer-events: none;
   background:
-    radial-gradient(60vw 50vh at 8% 0%, var(--fundo-a), transparent 70%),
-    radial-gradient(50vw 50vh at 100% 10%, var(--fundo-b), transparent 70%),
-    radial-gradient(60vw 60vh at 60% 100%, var(--fundo-c), transparent 70%);
+    radial-gradient(60vw 50vh at 8% 12%, var(--fundo-a), transparent 70%),
+    radial-gradient(50vw 50vh at 100% 20%, var(--fundo-b), transparent 70%),
+    radial-gradient(60vw 60vh at 60% 100%, var(--fundo-c), transparent 70%),
+    linear-gradient(to bottom, var(--topo) 0, var(--fundo) 48vh, var(--fundo));
+  background-color: var(--topo);
 }
-/* O Safari do iPhone pinta a área do relógio com a cor de fundo da página. Sem este degradê, o fundo colorido
-   começava de repente logo abaixo e aparecia uma tarja. Aqui o topo nasce na cor de fundo e clareia aos poucos. */
-.fundo::after { content: ""; position: absolute; inset: 0 0 auto 0; height: calc(env(safe-area-inset-top) + 130px);
-                background: linear-gradient(to bottom, var(--fundo) 0, var(--fundo) env(safe-area-inset-top), transparent); }
+/* O Safari do iPhone pinta a área do relógio com a cor de fundo da página (body). Por isso o alto da página usa
+   essa mesma cor (--topo), e não preto: a área do relógio e a página ficam contínuas. A faixa abaixo garante que a
+   primeira linha da página seja exatamente --topo, antes de as manchas coloridas aparecerem. */
+.fundo::after { content: ""; position: absolute; inset: 0 0 auto 0; height: calc(env(safe-area-inset-top) + 110px);
+                background: linear-gradient(to bottom, var(--topo) 0, var(--topo) env(safe-area-inset-top), transparent); }
 h1, h2, h3, p { margin: 0; }
 button, input, select { font: inherit; color: inherit; }
 button { cursor: pointer; border: 0; background: none; padding: 0; }
