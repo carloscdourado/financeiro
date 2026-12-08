@@ -42,6 +42,10 @@ body {
     radial-gradient(50vw 50vh at 100% 10%, var(--fundo-b), transparent 70%),
     radial-gradient(60vw 60vh at 60% 100%, var(--fundo-c), transparent 70%);
 }
+/* O Safari do iPhone pinta a área do relógio com a cor de fundo da página. Sem este degradê, o fundo colorido
+   começava de repente logo abaixo e aparecia uma tarja. Aqui o topo nasce na cor de fundo e clareia aos poucos. */
+.fundo::after { content: ""; position: absolute; inset: 0 0 auto 0; height: calc(env(safe-area-inset-top) + 130px);
+                background: linear-gradient(to bottom, var(--fundo) 0, var(--fundo) env(safe-area-inset-top), transparent); }
 h1, h2, h3, p { margin: 0; }
 button, input, select { font: inherit; color: inherit; }
 button { cursor: pointer; border: 0; background: none; padding: 0; }
