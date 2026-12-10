@@ -1,8 +1,9 @@
 /* Os dados do Financeiro: um arquivo financeiro.json na pasta do aplicativo no OneDrive.
 
-   - Toda alteração é aplicada numa cópia, gravada e só então passa a valer na tela.
-   - As gravações entram numa fila, uma de cada vez.
-   - Se o arquivo mudou em outro aparelho, recarrega, refaz a alteração sobre os dados novos e grava de novo.
+   - Toda alteração vale na tela na hora (`visao`) e é gravada em segundo plano; `db` é o que o OneDrive já confirmou.
+   - As gravações vão uma de cada vez; alterações feitas durante uma gravação seguem juntas na próxima.
+   - Se a gravação falhar, o que ainda não foi gravado é desfeito na tela e a situação vira "erro".
+   - Se o arquivo mudou em outro aparelho, recarrega, refaz as alterações sobre os dados novos e grava de novo.
    - Antes da primeira alteração do dia, guarda uma cópia em backups/financeiro-AAAA-MM-DD.json.
    - Em localhost, "?memoria=<endereço de um JSON>" troca o OneDrive por um arquivo em memória (só para testes). */
 "use strict";
@@ -30,7 +31,9 @@ const Banco = (() => {
       async ler(nome) { rede(); const a = arquivos[nome]; return a ? { texto: a.texto, etag: a.etag } : null; },
       async etagDe(nome) { rede(); return arquivos[nome] ? arquivos[nome].etag : null; },
       async gravar(nome, texto, etag) {
+        if (ctl.atraso) await new Promise(r => setTimeout(r, ctl.atraso));   // só nos testes: imita a demora da internet
         rede();
+        ctl.gravacoes = (ctl.gravacoes || 0) + 1;
         if (etag && arquivos[nome] && arquivos[nome].etag !== etag) throw new Erro("conflito", "O arquivo foi alterado em outro aparelho.");
         arquivos[nome] = { texto, etag: `v${++versao}` };
         return arquivos[nome].etag;
@@ -41,6 +44,9 @@ const Banco = (() => {
   const A = FONTE_TESTE ? Memoria : OneDrive;
 
   let db = null, etag = null, fila = Promise.resolve(), ultimaLeitura = 0;
+  let visao = null;          // db mais as alterações ainda não gravadas: é o que a tela mostra
+  const pendentes = [];      // alterações feitas e ainda não confirmadas pelo OneDrive
+  let gravando = false;
   let situacao = { tipo: "ocioso", texto: "" };
   const ouvintes = [];
   function mudar(tipo, texto) { situacao = { tipo, texto }; for (const f of ouvintes) f(situacao); }
@@ -52,6 +58,11 @@ const Banco = (() => {
     return obj;
   }
   async function carregar() {
+    await carregarConfirmado();
+    visao = db;
+    return db;
+  }
+  async function carregarConfirmado() {
     const r = await A.ler(ARQUIVO);
     if (!r) throw new Erro("vazio", "Não encontrei o arquivo financeiro.json na pasta do aplicativo no seu OneDrive.");
     let obj;
@@ -76,33 +87,62 @@ const Banco = (() => {
     catch (e) { if (e.tipo === "rede" || e.tipo === "sessao") throw e; localStorage.setItem("fv.copia.erro", `${hoje}: ${e.message}`); }
   }
 
-  /* Aplica uma operação (ver Regras.operar) e grava. -> resultado da operação. Erros: ErroValor, rede, sessao, conflito. */
-  function operar(nome, args) {
-    const tarefa = fila.then(async () => {
-      for (let tentativa = 0; ; tentativa++) {
-        const r = Regras.operar(db, nome, args);                 // entrada inválida: lança antes de gravar
-        mudar("gravando", "Gravando…");
-        try {
-          await copiaDoDia(JSON.stringify(db, null, 1));
-          const novo = await A.gravar(ARQUIVO, JSON.stringify(r.db, null, 1), etag);
-          db = r.db; etag = novo; ultimaLeitura = Date.now();
-          mudar("gravado", "Gravado");
-          return r.resultado;
-        } catch (e) {
-          if (e.tipo === "conflito" && tentativa < 2) { await carregar(); mudar("atualizado", "Dados atualizados de outro aparelho"); continue; }
-          mudar("erro", e.tipo === "rede" ? "Sem conexão: não gravado" : e.tipo === "sessao" ? "Sessão expirada" : "Não gravado");
-          throw e;
+  /* Aplica uma operação (ver Regras.operar): a tela passa a valer na hora e a gravação segue em segundo plano.
+     -> resultado da operação. Entrada inválida lança ErroValor e nada muda.
+     Operações feitas enquanto uma gravação está em curso vão juntas na gravação seguinte.
+     Se a gravação falhar (rede, sessão), as operações ainda não gravadas são desfeitas e a situação vira "erro". */
+  async function operar(nome, args) {
+    const r = Regras.operar(visao, nome, args);
+    visao = r.db;
+    pendentes.push({ nome, args });
+    mudar("gravando", "Gravando…");
+    if (!gravando) fila = gravarPendentes();
+    return r.resultado;
+  }
+
+  /* Refaz as operações pendentes sobre `base`. A que não couber mais (o dado mudou em outro aparelho) é deixada de fora. */
+  function refazer(base, ops) {
+    let atual = base, perdidas = 0;
+    for (const o of ops) {
+      try { atual = Regras.operar(atual, o.nome, o.args).db; } catch { perdidas++; }
+    }
+    return { db: atual, perdidas };
+  }
+
+  async function gravarPendentes() {
+    gravando = true;
+    try {
+      while (pendentes.length) {
+        const lote = pendentes.slice();
+        let tentativa = 0;
+        for (;;) {
+          const feito = refazer(db, lote);
+          try {
+            await copiaDoDia(JSON.stringify(db, null, 1));
+            const novo = await A.gravar(ARQUIVO, JSON.stringify(feito.db, null, 1), etag);
+            db = feito.db; etag = novo; ultimaLeitura = Date.now();
+            pendentes.splice(0, lote.length);
+            visao = refazer(db, pendentes).db;
+            if (feito.perdidas || tentativa) mudar("atualizado", "Dados atualizados de outro aparelho");
+            break;
+          } catch (e) {
+            if (e.tipo === "conflito" && tentativa++ < 2) { await carregarConfirmado(); continue; }
+            pendentes.length = 0;                      // não gravou: desfaz na tela o que ainda não foi para o OneDrive
+            visao = db;
+            mudar("erro", e.tipo === "rede" ? "Sem conexão: não gravado" : e.tipo === "sessao" ? "Sessão expirada" : "Não gravado");
+            return;
+          }
         }
       }
-    });
-    fila = tarefa.catch(() => {});
-    return tarefa;
+      mudar("gravado", "Gravado");
+    } finally { gravando = false; }
   }
 
   /* Recarrega se o arquivo mudou no OneDrive (outro aparelho ou importação no computador). -> true se recarregou */
   async function atualizarSeMudou() {
     if (!db) return false;
     await fila;
+    if (pendentes.length) return false;
     const atual = await A.etagDe(ARQUIVO);
     if (!atual || atual === etag) { ultimaLeitura = Date.now(); return false; }
     await carregar();
@@ -110,7 +150,7 @@ const Banco = (() => {
     return true;
   }
 
-  return { Erro, iniciar, carregar, operar, atualizarSeMudou, pronto: () => db !== null, db: () => db, livro: () => new Regras.Livro(db),
+  return { Erro, iniciar, carregar, operar, atualizarSeMudou, pronto: () => db !== null, db: () => visao, livro: () => new Regras.Livro(visao), pendente: () => pendentes.length > 0 || gravando,
            situacao: () => situacao, aoMudar: f => ouvintes.push(f), idadeDaLeitura: () => Date.now() - ultimaLeitura,
-           emTeste: () => !!FONTE_TESTE, sair() { if (!FONTE_TESTE) OneDrive.sair(); db = null; } };
+           emTeste: () => !!FONTE_TESTE, sair() { if (!FONTE_TESTE) OneDrive.sair(); db = null; visao = null; pendentes.length = 0; } };
 })();

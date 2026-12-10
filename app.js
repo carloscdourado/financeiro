@@ -755,7 +755,12 @@ function telaEntrada() {
 }
 document.addEventListener("click", e => { if (e.target.closest("[data-recarregar-pagina]")) location.reload(); });
 
+let ultimoTipo = "";
 Banco.aoMudar(s => {
+  // gravação em segundo plano que falhou ou trouxe dados de outro aparelho: a tela volta ao que está de fato gravado
+  if (s.tipo === "erro" && ultimoTipo !== "erro") { avisar("Não foi possível gravar. O que ainda não tinha sido gravado foi desfeito.", true); aberto = null; redesenhar(); }
+  else if (s.tipo === "atualizado" && ultimoTipo === "gravando") redesenhar();
+  ultimoTipo = s.tipo;
   const el = $("#situacao");
   el.textContent = s.texto;
   el.dataset.tipo = s.tipo;
@@ -763,6 +768,9 @@ Banco.aoMudar(s => {
   clearTimeout(el._t);
   if (s.tipo === "gravado" || s.tipo === "atualizado") el._t = setTimeout(() => { el.hidden = true; }, 2500);
 });
+
+// fechar a página com gravação em curso: o navegador pergunta antes de sair
+window.addEventListener("beforeunload", e => { if (Banco.pronto() && Banco.pendente()) { e.preventDefault(); e.returnValue = ""; } });
 
 // ao voltar para a página depois de um tempo, confere se o arquivo mudou em outro aparelho
 document.addEventListener("visibilitychange", async () => {
