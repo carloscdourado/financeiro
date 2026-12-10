@@ -2,14 +2,18 @@
 
    - Login: código de autorização com PKCE (o fluxo da Microsoft para páginas sem servidor). Não existe senha
      nem segredo do aplicativo nesta página; a senha da conta é digitada só na tela da própria Microsoft.
-   - Permissão: Files.ReadWrite.AppFolder. A página só enxerga a pasta "Aplicativos/<nome do aplicativo>".
+   - Permissão: Files.ReadWrite (todo o OneDrive), pedida para pôr e tirar o "PG" do nome do PDF do boleto.
+     O código só usa esse alcance em renomear(); os dados continuam na pasta "Aplicativos/<nome do aplicativo>".
+     Sessão antiga, feita só com a pasta do aplicativo, continua valendo: só não renomeia até entrar de novo.
    - Conflito: gravar com o eTag lido evita sobrescrever o que outro aparelho gravou depois.
 */
 "use strict";
 
 const OneDrive = (() => {
   const AUTORIDADE = "https://login.microsoftonline.com/consumers/oauth2/v2.0";
-  const ESCOPO = "Files.ReadWrite.AppFolder offline_access";
+  const ESCOPO = "Files.ReadWrite offline_access";
+  const ESCOPO_ANTIGO = "Files.ReadWrite.AppFolder offline_access";
+  const RAIZ = "https://graph.microsoft.com/v1.0/me/drive/root";
   const PASTA = "https://graph.microsoft.com/v1.0/me/drive/special/approot";
   const CH = { cliente: "fv.cliente", sessao: "fv.sessao", pkce: "fv.pkce" };
 
@@ -49,6 +53,7 @@ const OneDrive = (() => {
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Erro("sessao", j.error_description ? j.error_description.split("\r\n")[0] : "A Microsoft recusou o login.");
     const s = { acesso: j.access_token, expira: Date.now() + (j.expires_in - 60) * 1000, renovacao: j.refresh_token || (sessao() || {}).renovacao };
+    if (campos.grant_type === "refresh_token" && (sessao() || {}).so_pasta) s.so_pasta = true;
     localStorage.setItem(CH.sessao, JSON.stringify(s));
     return s;
   }
@@ -71,8 +76,14 @@ const OneDrive = (() => {
     if (!s) throw new Erro("sessao", "Entre com a sua conta Microsoft.");
     if (Date.now() < s.expira) return s.acesso;
     if (!s.renovacao) { sair(); throw new Erro("sessao", "Sessão expirada. Entre de novo."); }
-    try { s = await pedirToken({ grant_type: "refresh_token", refresh_token: s.renovacao, scope: ESCOPO }); }
-    catch (e) { if (e.tipo === "sessao") sair(); throw e.tipo === "sessao" ? new Erro("sessao", "Sessão expirada. Entre de novo.") : e; }
+    const antiga = s.renovacao;
+    try { s = await pedirToken({ grant_type: "refresh_token", refresh_token: antiga, scope: s.so_pasta ? ESCOPO_ANTIGO : ESCOPO }); }
+    catch (e) {
+      if (e.tipo !== "sessao") throw e;
+      // login feito antes da permissão nova: segue com a permissão da pasta do aplicativo (sem renomear PDFs)
+      try { s = await pedirToken({ grant_type: "refresh_token", refresh_token: antiga, scope: ESCOPO_ANTIGO }); s.so_pasta = true; localStorage.setItem(CH.sessao, JSON.stringify(s)); }
+      catch (e2) { if (e2.tipo === "sessao") sair(); throw e2.tipo === "sessao" ? new Erro("sessao", "Sessão expirada. Entre de novo.") : e2; }
+    }
     return s.acesso;
   }
   const conectado = () => !!sessao();
@@ -126,5 +137,23 @@ const OneDrive = (() => {
     return true;
   }
 
-  return { Erro, definirCliente, cliente, retorno, urlDeLogin, entrar, concluirLogin, conectado, sair, ler, gravar, etagDe, gravarSeNovo };
+  /* Troca o nome de um arquivo do OneDrive. `caminho` parte da raiz do OneDrive (ex.: "00-Casa/2026/12-DEZ.pdf").
+     Erros: "permissao" (sessão sem o alcance novo), "ausente" (arquivo não está mais lá), "conflito" (nome já existe). */
+  async function renomear(caminho, novoNome) {
+    if (!caminho || caminho.split("/").includes("..") || !novoNome || /[/\\]/.test(novoNome)) throw new Erro("config", "Nome de arquivo inválido.");
+    const token = await acesso();
+    if ((sessao() || {}).so_pasta) throw new Erro("permissao", "Para renomear os PDFs, saia e entre de novo na página.");
+    let r;
+    try {
+      r = await fetch(`${RAIZ}:/${caminho.split("/").map(encodeURIComponent).join("/")}`, { method: "PATCH",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify({ name: novoNome }) });
+    } catch { throw new Erro("rede", "Sem conexão com o OneDrive."); }
+    if (r.status === 401 || r.status === 403) throw new Erro("permissao", "Para renomear os PDFs, saia e entre de novo na página.");
+    if (r.status === 404) throw new Erro("ausente", "o arquivo não está mais na pasta");
+    if (r.status === 409) throw new Erro("conflito", "já existe um arquivo com o nome novo");
+    if (r.status === 423) throw new Erro("servico", "o arquivo está aberto em outro programa");
+    if (!r.ok) throw new Erro("servico", `o OneDrive respondeu ${r.status}`);
+  }
+
+  return { renomear, Erro, definirCliente, cliente, retorno, urlDeLogin, entrar, concluirLogin, conectado, sair, ler, gravar, etagDe, gravarSeNovo };
 })();

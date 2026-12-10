@@ -155,6 +155,12 @@ function linhaHtml(l, mes) {
   if (aberto === chave) h += editorHtml(l, mes);
   return h;
 }
+/* Nome do PDF do boleto ligado à linha (é ele que ganha o "PG" quando a linha é marcada como paga). */
+function pdfDaLinha(l, mes) {
+  const nomes = Object.values(Banco.db().docs || {}).filter(d => d.caminho && d.tipo !== "contracheque"
+    && (d.alvos || []).some(a => a.tipo === l.tipo && a.id === l.id && (l.tipo !== "fixa" || a.mes === mes))).map(d => d.caminho.split("/").pop());
+  return nomes.length ? `<p class="nota">PDF: ${esc(nomes.join(", "))}. Ao marcar como paga, o nome ganha "PG".</p>` : "";
+}
 function editorHtml(l, mes) {
   const id = esc(l.id);
   if (l.tipo === "avulso") {
@@ -164,7 +170,7 @@ function editorHtml(l, mes) {
         <label class="campo">Data<input name="data" type="date" value="${esc(l.data || "")}"></label>
         <label class="campo valor">Valor<input name="valor" inputmode="decimal" value="${l.valor == null ? "" : fmt.format(l.valor)}"></label>
         ${l.lado === "S" ? (() => { const atual = (Banco.db().avulsos.find(a => a.id === l.id) || {}).categoria || ""; return `<label class="campo">Categoria<select name="categoria" data-antes="${esc(atual)}">${opcoesCategoria(categoriasDoBanco(), atual, "Automática")}</select></label>`; })() : ""}
-      </div><div class="erro" role="alert"></div>
+      </div>${pdfDaLinha(l, mes)}<div class="erro" role="alert"></div>
       <div class="acoes"><button class="btn principal">Salvar</button><button type="button" class="btn" data-fechar>Cancelar</button>
         <span class="espaco"></span><button type="button" class="btn perigo" data-excluir-avulso="${id}">Excluir</button></div></form>`;
   }
@@ -184,7 +190,7 @@ function editorHtml(l, mes) {
         <label class="campo valor">Valor<input name="valor" inputmode="decimal" value="${l.valor == null ? "" : fmt.format(l.valor)}" autocomplete="off"></label>
         ${l.regra === "CARTAO" ? "" : `<label class="campo">Data neste mês<input name="data" type="date" value="${esc(l.data || "")}"></label>`}
         ${escopo}
-      </div>${nota ? `<p class="nota">${nota}</p>` : ""}<div class="erro" role="alert"></div>
+      </div>${nota ? `<p class="nota">${nota}</p>` : ""}${pdfDaLinha(l, mes)}<div class="erro" role="alert"></div>
       <div class="acoes"><button class="btn principal">Salvar</button><button type="button" class="btn" data-fechar>Cancelar</button>
         ${l.pontual ? `<button type="button" class="btn" data-desfazer="${id}">Voltar ao valor automático</button>` : ""}
         <span class="espaco"></span>
@@ -764,6 +770,7 @@ function telaEntrada() {
 document.addEventListener("click", e => { if (e.target.closest("[data-recarregar-pagina]")) location.reload(); });
 
 let ultimoTipo = "";
+Banco.aoAvisar((texto, erro) => avisar(texto, erro));
 Banco.aoMudar(s => {
   // gravação em segundo plano que falhou ou trouxe dados de outro aparelho: a tela volta ao que está de fato gravado
   if (s.tipo === "erro" && ultimoTipo !== "erro") { avisar("Não foi possível gravar. O que ainda não tinha sido gravado foi desfeito.", true); aberto = null; redesenhar(); }

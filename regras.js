@@ -40,6 +40,19 @@ const Regras = (() => {
     return t.toUpperCase().replace(/\s+/g, " ").trim();
   }
 
+  /* Nome do PDF com ' PG' antes da extensão (pago) ou sem ele (não pago). Não duplica nem mexe no resto do nome. */
+  const RE_PG = /(^|[^A-Za-z0-9])PG(?![A-Za-z0-9])/i;
+  function nomeComPg(nome, pago) {
+    nome = String(nome);
+    const ponto = nome.lastIndexOf(".");
+    const base = ponto > 0 ? nome.slice(0, ponto) : nome, ext = ponto > 0 ? nome.slice(ponto) : "";
+    const tem = RE_PG.test(base);
+    if (pago) return tem ? nome : `${base.trimEnd()} PG${ext}`;
+    if (!tem) return nome;
+    const limpo = base.replace(new RegExp(RE_PG.source, "gi"), (_, antes) => " _-".includes(antes) ? "" : antes).trim().replace(/[ _-]+$/, "");
+    return (limpo || base) + ext;
+  }
+
   function novoDb() {
     return { versao: 1, seq: 0, config: { saldo_inicial: 0, inicio: "2026-01" },
              fixas: [], valores: {}, pontuais: {}, pagos: {}, datas: {}, ausentes: {},
@@ -189,6 +202,24 @@ const Regras = (() => {
         out.push({ cartao: c.id, nome: c.nome, vencimento: this.vencimentoDe(c, mes), fechou_em: fechou, situacao: fat.situacao });
       }
       return out.sort((x, y) => cmp([x.vencimento, x.nome], [y.vencimento, y.nome]));
+    }
+    _alvoPago(alvo) {
+      if (alvo.tipo === "fixa") return !!(this.db.pagos[alvo.id] || {})[alvo.mes];
+      return this.db.avulsos.some(a => a.id === alvo.id && a.pago);
+    }
+    /* PDFs ligados à linha cujo nome não combina com o pago/não pago: [{chave, caminho, nome, novo}].
+       Um PDF com várias parcelas só ganha o PG quando todas estão pagas. Contracheque não é renomeado. */
+    docsDaLinha(tipo, id, mes) {
+      const out = [];
+      for (const [chave, d] of Object.entries(this.db.docs || {})) {
+        const alvos = d.alvos || [];
+        if (!d.caminho || d.tipo === "contracheque") continue;
+        if (!alvos.some(a => a.tipo === tipo && a.id === id && (tipo !== "fixa" || a.mes === mes))) continue;
+        const nome = d.caminho.split("/").pop();
+        const novo = nomeComPg(nome, alvos.every(a => this._alvoPago(a)));
+        if (novo !== nome) out.push({ chave, caminho: d.caminho, nome, novo });
+      }
+      return out;
     }
     /* O que sai ao apagar o cartão do mês `mes` em diante: faturas (com total) e número de itens. */
     previaApagarCartao(id, mes) {
@@ -613,12 +644,28 @@ const Regras = (() => {
       if (db.a_receber.length === n) throw new ErroValor("item não encontrado");
       return null;
     },
+    /* A página renomeou o PDF no OneDrive: acerta o registro, para a busca não tratar o arquivo como novo. */
+    doc_renomeado(db, { chave, nome }) {
+      const docs = db.docs || {};
+      const d = typeof chave === "string" && Object.prototype.hasOwnProperty.call(docs, chave) ? docs[chave] : null;
+      nome = String(nome === null || nome === undefined ? "" : nome).trim();
+      if (!d || !d.caminho) throw new ErroValor("documento não encontrado");
+      if (!nome || /[/\\|]/.test(nome)) throw new ErroValor("nome de arquivo inválido");
+      const partes = chave.split("|");
+      if (partes.length < 2) throw new ErroValor("documento não encontrado");
+      const trocaNome = caminho => (caminho.includes("/") ? caminho.slice(0, caminho.lastIndexOf("/") + 1) : "") + nome;
+      partes[1] = trocaNome(partes[1]);
+      const nova = partes.join("|");
+      d.caminho = trocaNome(d.caminho);
+      db.docs = Object.fromEntries(Object.entries(docs).map(([k, v]) => [k === chave ? nova : k, v]));
+      return null;
+    },
   };
 
   const OBRIGATORIOS = { valor: ["fixa", "mes", "valor"], pago: ["tipo", "id", "mes", "pago"], data: ["fixa", "mes", "data"], ausente: ["fixa", "mes"],
     avulso_novo: ["mes", "lado", "descricao"], avulso_editar: ["id"], avulso_excluir: ["id"], compra_nova: ["cartao", "mes", "descricao", "valor_parcela"],
     compra_excluir: ["compra"], fixa_salvar: ["dados"], cartao_salvar: ["dados"], cartao_apagar: ["id", "mes"], categoria_definir: ["tipo", "id", "categoria"], categoria_salvar: ["dados"], aplic_nova: ["nome"], aplic_saldo: ["aplicacao", "mes", "valor"],
-    receber_novo: ["devedor", "descricao", "valor"], receber_marcar: ["id", "recebido"], receber_excluir: ["id"] };
+    receber_novo: ["devedor", "descricao", "valor"], receber_marcar: ["id", "recebido"], receber_excluir: ["id"], doc_renomeado: ["chave", "nome"] };
 
   /* Aplica uma operação numa cópia dos dados. -> { db: novo, resultado }. O db recebido não é alterado. */
   function operar(db, nome, args) {
@@ -629,7 +676,7 @@ const Regras = (() => {
     return { db: copia, resultado };
   }
 
-  return { REGRAS, ErroValor, Livro, operar, novoDb, r2, idx, deIdx, somaMes, mesDe, hojeIso, normalizar };
+  return { REGRAS, ErroValor, Livro, operar, novoDb, r2, idx, deIdx, somaMes, mesDe, hojeIso, normalizar, nomeComPg };
 })();
 
 if (typeof module !== "undefined") module.exports = Regras;
