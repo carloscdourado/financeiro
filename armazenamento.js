@@ -38,11 +38,6 @@ const Banco = (() => {
         arquivos[nome] = { texto, etag: `v${++versao}` };
         return arquivos[nome].etag;
       },
-      async renomear(caminho, novoNome) {
-        rede();
-        if (ctl.falhaRenomear) throw new Erro(ctl.falhaRenomear, ctl.falhaRenomear === "ausente" ? "o arquivo não está mais na pasta" : "Para renomear os PDFs, saia e entre de novo na página.");
-        (ctl.renomeios = ctl.renomeios || []).push({ caminho, novoNome });
-      },
       async gravarSeNovo(nome, texto) { rede(); if (arquivos[nome]) return false; arquivos[nome] = { texto, etag: `v${++versao}` }; return true; },
     };
   })();
@@ -51,9 +46,6 @@ const Banco = (() => {
   let db = null, etag = null, fila = Promise.resolve(), ultimaLeitura = 0;
   let visao = null;          // db mais as alterações ainda não gravadas: é o que a tela mostra
   const pendentes = [];      // alterações feitas e ainda não confirmadas pelo OneDrive
-  const aRenomear = [];      // linhas marcadas ou desmarcadas: depois de gravar, o PDF do boleto ganha ou perde o "PG"
-  const ouvintesAviso = [];
-  const avisarTela = (texto, erro) => { for (const f of ouvintesAviso) f(texto, erro); };
   let gravando = false;
   let situacao = { tipo: "ocioso", texto: "" };
   const ouvintes = [];
@@ -103,7 +95,6 @@ const Banco = (() => {
     const r = Regras.operar(visao, nome, args);
     visao = r.db;
     pendentes.push({ nome, args });
-    if (nome === "pago") aRenomear.push({ tipo: args.tipo, id: args.id, mes: args.mes });
     mudar("gravando", "Gravando…");
     if (!gravando) fila = gravarPendentes();
     return r.resultado;
@@ -118,32 +109,10 @@ const Banco = (() => {
     return { db: atual, perdidas };
   }
 
-  /* Com o pago/não pago já gravado, acerta o nome dos PDFs dessas linhas. Falha aqui não desfaz o check: só avisa. */
-  async function renomearPdfs() {
-    const linhas = aRenomear.splice(0), feitos = new Set();
-    for (const l of linhas) {
-      for (const d of new Regras.Livro(db).docsDaLinha(l.tipo, l.id, l.mes)) {
-        if (feitos.has(d.chave)) continue;
-        feitos.add(d.chave);
-        try {
-          await A.renomear(d.caminho, d.novo);
-          const r = Regras.operar(visao, "doc_renomeado", { chave: d.chave, nome: d.novo });
-          visao = r.db;
-          pendentes.push({ nome: "doc_renomeado", args: { chave: d.chave, nome: d.novo } });
-          avisarTela(`PDF renomeado: ${d.novo}`, false);
-        } catch (e) {
-          if (e.tipo === "permissao") { avisarTela(e.message, true); return; }
-          avisarTela(`O PDF ${d.nome} ficou com o nome antigo: ${e.tipo === "rede" ? "sem conexão" : e.message}.`, true);
-        }
-      }
-    }
-  }
-
   async function gravarPendentes() {
     gravando = true;
     try {
-      while (pendentes.length || aRenomear.length) {
-        if (!pendentes.length) { await renomearPdfs(); continue; }
+      while (pendentes.length) {
         const lote = pendentes.slice();
         let tentativa = 0;
         for (;;) {
@@ -159,7 +128,6 @@ const Banco = (() => {
           } catch (e) {
             if (e.tipo === "conflito" && tentativa++ < 2) { await carregarConfirmado(); continue; }
             pendentes.length = 0;                      // não gravou: desfaz na tela o que ainda não foi para o OneDrive
-            aRenomear.length = 0;
             visao = db;
             mudar("erro", e.tipo === "rede" ? "Sem conexão: não gravado" : e.tipo === "sessao" ? "Sessão expirada" : "Não gravado");
             return;
@@ -183,6 +151,6 @@ const Banco = (() => {
   }
 
   return { Erro, iniciar, carregar, operar, atualizarSeMudou, pronto: () => db !== null, db: () => visao, livro: () => new Regras.Livro(visao), pendente: () => pendentes.length > 0 || gravando,
-           situacao: () => situacao, aoMudar: f => ouvintes.push(f), aoAvisar: f => ouvintesAviso.push(f), idadeDaLeitura: () => Date.now() - ultimaLeitura,
+           situacao: () => situacao, aoMudar: f => ouvintes.push(f), idadeDaLeitura: () => Date.now() - ultimaLeitura,
            emTeste: () => !!FONTE_TESTE, sair() { if (!FONTE_TESTE) OneDrive.sair(); db = null; visao = null; pendentes.length = 0; } };
 })();
