@@ -202,9 +202,17 @@ function novoHtml(lado, mes) {
       <div class="erro" role="alert" style="flex-basis:100%"></div>
     </form><datalist id="sug-${lado}">${(estado.sugestoes[lado] || []).map(s => `<option value="${esc(s)}">`).join("")}</datalist></details>`;
 }
-function listaHtml(titulo, linhas, lado, mes, total) {
-  const corpo = linhas.length ? linhas.map(l => linhaHtml(l, mes)).join("")
-    : `<div class="vazio-lista">Nada lançado neste mês. Use o botão abaixo para incluir.</div>`;
+function saldoAnteriorHtml(mes, valor) {
+  const ant = MESES[+somaMes(mes, -1).slice(5) - 1].toLowerCase();
+  return `<div class="linha saldo-anterior" title="Calculado pelo sistema. Não pode ser alterado aqui.">
+    <span class="cadeado" aria-hidden="true"></span>
+    <div><div class="desc">Saldo do mês anterior</div><div class="meta">vem de ${ant} · fixo, não soma nas entradas</div></div>
+    <span class="valor num${valor < 0 ? " negativo" : ""}">${dinheiro(valor)}</span></div>`;
+}
+function listaHtml(titulo, linhas, lado, mes, total, anterior) {
+  const topo = anterior === undefined ? "" : saldoAnteriorHtml(mes, anterior);
+  const corpo = topo + (linhas.length ? linhas.map(l => linhaHtml(l, mes)).join("")
+    : `<div class="vazio-lista">Nada lançado neste mês. Use o botão abaixo para incluir.</div>`);
   return `<section><div class="cab-lista"><h2>${titulo}</h2><span class="num">${dinheiro(total)}</span></div>
     <div class="vidro lista">${corpo}${novoHtml(lado, mes)}</div></section>`;
 }
@@ -225,7 +233,7 @@ async function telaMes(arg) {
     </div>
     ${avisos.length ? `<div class="faixa-aviso">${avisos.join("")}</div>` : ""}
     ${avisoPendentes(d.pendentes, mes)}
-    <div class="colunas">${listaHtml("ENTRADAS", d.entradas, "E", mes, r.entradas)}${listaHtml("SAÍDAS", d.saidas, "S", mes, r.saidas)}</div>`;
+    <div class="colunas">${listaHtml("ENTRADAS", d.entradas, "E", mes, r.entradas, Math.round((r.previsto - r.sobra) * 100) / 100)}${listaHtml("SAÍDAS", d.saidas, "S", mes, r.saidas)}</div>`;
   tela.dataset.mes = mes;
   const campo = $(".editor input[name=valor]");
   if (campo) { campo.focus(); campo.select(); }

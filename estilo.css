@@ -375,3 +375,11 @@ dialog ul { margin: 8px 0; padding-left: 18px; font-size: .9rem; color: var(--te
 .situacao { position: fixed; right: 18px; bottom: 18px; z-index: 40; pointer-events: none;
             -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); box-shadow: 0 4px 18px rgb(0 0 0 / .18); }
 @media (max-width: 760px) { .situacao { right: 12px; bottom: calc(72px + env(safe-area-inset-bottom)); } }   /* acima da barra de abas */
+
+/* Saldo do mês anterior: primeira linha das entradas, fixa, sem marcar nem editar */
+.linha.saldo-anterior { cursor: default; background: rgb(127 127 127 / .07); }
+.linha.saldo-anterior:hover { background: rgb(127 127 127 / .07); }
+.linha.saldo-anterior .valor { color: var(--azul-recebido); }
+.linha.saldo-anterior .valor.negativo { color: var(--coral); }
+.cadeado { width: 14px; height: 11px; border-radius: 3px; background: var(--texto-3); position: relative; justify-self: center; margin-top: 6px; }
+.cadeado::before { content: ""; position: absolute; left: 2.5px; top: -7px; width: 9px; height: 9px; border: 2px solid var(--texto-3); border-bottom: 0; border-radius: 6px 6px 0 0; box-sizing: border-box; }
