@@ -383,3 +383,13 @@ dialog ul { margin: 8px 0; padding-left: 18px; font-size: .9rem; color: var(--te
 .linha.saldo-anterior .valor.negativo { color: var(--coral); }
 .cadeado { width: 14px; height: 11px; border-radius: 3px; background: var(--texto-3); position: relative; justify-self: center; margin-top: 6px; }
 .cadeado::before { content: ""; position: absolute; left: 2.5px; top: -7px; width: 9px; height: 9px; border: 2px solid var(--texto-3); border-bottom: 0; border-radius: 6px 6px 0 0; box-sizing: border-box; }
+
+/* Ano como marca-d'água no fundo da página (pedido de 10/12/2026): inteiro no computador, em pé no celular */
+.ano-fundo { position: absolute; left: 50%; top: 52%; transform: translate(-50%, -50%); white-space: nowrap; pointer-events: none; user-select: none;
+  font-family: "Segoe UI Variable Display", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif; font-weight: 800; letter-spacing: -.05em; line-height: 1;
+  font-size: min(36vw, 78vh); color: var(--ano-fundo); font-variant-numeric: tabular-nums; }
+:root { --ano-fundo: rgb(20 40 90 / .065); }
+@media (prefers-color-scheme: dark) { :root { --ano-fundo: rgb(255 255 255 / .08); } }
+@media (max-width: 760px) {
+  .ano-fundo { top: 50%; transform: translate(-50%, -50%) rotate(-90deg); font-size: min(40vh, 118vw); }
+}

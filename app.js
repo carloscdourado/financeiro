@@ -106,7 +106,11 @@ async function desenhar(manterRolagem = false) {
 const redesenhar = () => desenhar(true);
 window.addEventListener("hashchange", () => { aberto = null; apagando = null; catAberta = null; desenhar(); });
 
-function cabecalho(titulo, sobre) { $("#titulo").textContent = titulo; $("#sobretitulo").textContent = sobre || ""; document.title = `${titulo} · Financeiro`; }
+/* `ano`: aparece grande no fundo da página (marca-d'água), no lugar de ser escrito junto do título. */
+function cabecalho(titulo, sobre, ano = "") {
+  $("#titulo").textContent = titulo; $("#sobretitulo").textContent = sobre || ""; $("#ano-fundo").textContent = ano;
+  document.title = `${titulo}${ano ? " de " + ano : ""} · Financeiro`;
+}
 function navLinks(mes) {  // os links do topo guardam o mês em que você está
   $('#nav a[data-tela="mes"]').href = `#/mes/${mes}`;
   $('#nav a[data-tela="cartoes"]').href = `#/cartoes/${mes}`;
@@ -220,7 +224,7 @@ async function telaMes(arg) {
   const mes = mesValido(arg);
   const d = await api(`/api/mes?mes=${mes}`);
   const r = d.resumo;
-  cabecalho(nomeMes(mes), mes.slice(0, 4));
+  cabecalho(nomeMes(mes), "", mes.slice(0, 4));
   navLinks(mes);
   const avisos = [];
   if (d.avisos.vencidas.length) avisos.push(`<span class="chip">${d.avisos.vencidas.length} conta(s) vencida(s): ${esc(d.avisos.vencidas.slice(0, 3).map(bonito).join(", "))}${d.avisos.vencidas.length > 3 ? "…" : ""}</span>`);
@@ -243,7 +247,7 @@ async function telaMes(arg) {
 async function telaCartoes(arg) {
   const mes = mesValido(arg);
   const d = await api(`/api/cartoes?mes=${mes}`);
-  cabecalho("Cartões", `${nomeMes(mes)} de ${mes.slice(0, 4)}`);
+  cabecalho("Cartões", nomeMes(mes), mes.slice(0, 4));
   navLinks(mes);
   const falta = new Set(d.pendentes.map(p => p.cartao));
   const comLimite = d.cartoes.filter(c => c.limite), semLimite = d.cartoes.length - comLimite.length;
@@ -328,7 +332,7 @@ const lembrarHtml = () => `<label class="lembrar"><input type="checkbox" id="lem
 async function telaGastos(arg) {
   const mes = mesValido(arg);
   const d = await api(`/api/gastos?mes=${mes}${catAberta ? "&cat=" + encodeURIComponent(catAberta) : ""}`);
-  cabecalho("Gastos", `${nomeMes(mes)} de ${mes.slice(0, 4)}`);
+  cabecalho("Gastos", nomeMes(mes), mes.slice(0, 4));
   navLinks(mes);
   const semCat = d.linhas.find(c => c.id === "sem"), maior = d.linhas.find(c => c.id !== "sem" && c.valor > 0);
   const comMeta = d.linhas.filter(c => c.meta), dentro = comMeta.filter(c => c.valor <= c.meta).length;
@@ -425,7 +429,7 @@ async function telaAno(arg) {
 async function telaAplicacoes(arg) {
   const ano = /^\d{4}$/.test(arg || "") ? +arg : +estado.mes_atual.slice(0, 4);
   const d = await api(`/api/aplicacoes?ano=${ano}`);
-  cabecalho("Aplicações", String(ano));
+  cabecalho("Aplicações", "", String(ano));
   const atual = d.meses.indexOf(estado.mes_atual);
   const ref = atual >= 0 ? atual : 11;
   tela.innerHTML = `<div class="barra">
