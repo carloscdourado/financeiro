@@ -370,3 +370,8 @@ dialog ul { margin: 8px 0; padding-left: 18px; font-size: .9rem; color: var(--te
 /* ---- botão de tema claro/escuro: só no computador */
 .btn.tema { font-size: .85rem; padding-inline: 14px; }
 @media (max-width: 760px) { .btn.tema { display: none; } }
+
+/* ---- aviso de gravação: fixo no canto inferior direito, fora do caminho do menu */
+.situacao { position: fixed; right: 18px; bottom: 18px; z-index: 40; pointer-events: none;
+            -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); box-shadow: 0 4px 18px rgb(0 0 0 / .18); }
+@media (max-width: 760px) { .situacao { right: 12px; bottom: calc(72px + env(safe-area-inset-bottom)); } }   /* acima da barra de abas */
