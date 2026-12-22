@@ -137,7 +137,9 @@ function mesValido(m) { return /^\d{4}-(0[1-9]|1[0-2])$/.test(m || "") ? m : est
 // ------------------------------------------------------------------ tela do mês
 function rotulo(l) {
   const partes = [];
-  if (l.data) partes.push(dataCurta(l.data));
+  // marcada com o dia do check: esse dia vem primeiro e toma o lugar do vencimento
+  if (l.pago && l.pago_em) partes.push(`${l.lado === "E" ? "recebido" : "pago"} em ${dataCurta(l.pago_em)}`);
+  else if (l.data) partes.push(dataCurta(l.data));
   if (l.vencida) partes.push('<span class="vencida">vencida</span>');
   if (l.tipo === "avulso") partes.push("avulsa");
   else if (l.regra === "CARTAO") partes.push(SITUACAO[l.situacao] || "");
@@ -271,7 +273,7 @@ async function telaCartoes(arg) {
         <div class="nota num">${inteiro(c.comprometido)} de ${inteiro(c.limite)} do limite · ${SITUACAO[c.situacao]}</div>` : `<div class="nota">limite não informado · ${SITUACAO[c.situacao]}</div>`}
       ${c.itens.length ? `<details><summary class="link" style="margin-top:8px;cursor:pointer">${c.itens.length} ${c.itens.length === 1 ? "item" : "itens"}</summary><div class="itens">${itens}</div></details>` : ""}
       <div class="rodape-cartao">
-        ${c.fixa ? `<button class="marca" aria-pressed="${c.pago}" aria-label="Marcar a fatura ${esc(c.nome)} como paga" data-pago="fixa:${esc(c.fixa)}"></button><span class="nota">${c.pago ? "paga" : "marcar como paga"}</span>` : ""}
+        ${c.fixa ? `<button class="marca" aria-pressed="${c.pago}" aria-label="Marcar a fatura ${esc(c.nome)} como paga" data-pago="fixa:${esc(c.fixa)}"></button><span class="nota">${c.pago ? (c.pago_em ? `paga em ${dataCurta(c.pago_em)}` : "paga") : "marcar como paga"}</span>` : ""}
         <span style="flex:1"></span><button class="btn" data-compra="${esc(c.id)}">+ Compra</button></div>
       <div data-form-compra="${esc(c.id)}"></div>
     </article>`;
@@ -583,7 +585,8 @@ document.addEventListener("click", async e => {
     const [tipo, id] = el.dataset.pago.split(":");
     const novo = el.getAttribute("aria-pressed") !== "true";
     el.setAttribute("aria-pressed", novo);
-    if (await tentar(() => op("pago", { tipo, id, mes: tela.dataset.mes, pago: novo })) === undefined) el.setAttribute("aria-pressed", !novo);
+    // o dia do pagamento é o dia em que o check foi dado (data deste aparelho)
+    if (await tentar(() => op("pago", { tipo, id, mes: tela.dataset.mes, pago: novo, em: novo ? Regras.hojeIso() : null })) === undefined) el.setAttribute("aria-pressed", !novo);
     return redesenhar();
   }
   if ((el = alvo("[data-recebido]"))) {

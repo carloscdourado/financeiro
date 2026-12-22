@@ -241,11 +241,13 @@ const Regras = (() => {
       for (const f of fixas) {
         if (!this.ativa(f, mes)) continue;
         const v = this.valor(f, mes), d = this.data(f, mes);
-        const pago = !!(this.db.pagos[f.id] || {})[mes];
+        const marca = (this.db.pagos[f.id] || {})[mes];   // true (sem data) ou o dia em que foi marcada
+        const pago = !!marca;
         const fat = f.regra === "CARTAO" ? this.fatura(f.cartao, mes) : null;
         out[f.lado].push({
           tipo: "fixa", id: f.id, lado: f.lado, descricao: this.descricao(f, mes), data: d,
-          valor: v === undefined ? null : v, pago, regra: f.regra, cartao: f.cartao || null,
+          valor: v === undefined ? null : v, pago, pago_em: typeof marca === "string" ? marca : null,
+          regra: f.regra, cartao: f.cartao || null,
           situacao: fat ? fat.situacao : null,
           pontual: mes in (this.db.pontuais[f.id] || {}),
           editavel: EDITAVEIS.includes(f.regra) || (fat !== null && fat.itens === 0),
@@ -256,7 +258,8 @@ const Regras = (() => {
         if (a.mes !== mes) continue;
         out[a.lado].push({
           tipo: "avulso", id: a.id, lado: a.lado, descricao: a.descricao, data: a.data || null,
-          valor: a.valor === undefined ? null : a.valor, pago: !!a.pago, regra: null, cartao: null, situacao: null,
+          valor: a.valor === undefined ? null : a.valor, pago: !!a.pago, pago_em: a.pago ? (a.pago_em || null) : null,
+          regra: null, cartao: null, situacao: null,
           pontual: false, editavel: true,
           vencida: !!(a.data && !a.pago && a.data < hoje && (a.valor || 0) > 0),
         });
@@ -314,7 +317,8 @@ const Regras = (() => {
         const a = Number(mes.slice(0, 4)), m = Number(mes.slice(5, 7));
         const vence = c.vencimento ? iso(a, m, Math.min(Math.trunc(c.vencimento), diasNoMes(a, m))) : null;
         paineis.push({ ...c, total: fat.total, situacao: fat.situacao, itens, vence, fixa: f ? f.id : null,
-                       comprometido: r2(soma(valores)), pago: !!(f && (this.db.pagos[f.id] || {})[mes]) });
+                       comprometido: r2(soma(valores)), pago: !!(f && (this.db.pagos[f.id] || {})[mes]),
+                       pago_em: f && typeof (this.db.pagos[f.id] || {})[mes] === "string" ? this.db.pagos[f.id][mes] : null });
       }
       const futuro = [];
       for (let k = 1; k <= mesesFuturos; k++) {
@@ -463,15 +467,19 @@ const Regras = (() => {
       delete pont[mes];
       return null;
     },
-    pago(db, { tipo, id, mes, pago }) {
+    /* Marca ou desmarca como pago. `em` é o dia do check (AAAA-MM-DD): fica guardado para aparecer na linha.
+       Conta fixa: pagos[id][mes] = o dia, ou true quando o dia não é conhecido. Avulso: campo pago_em. */
+    pago(db, { tipo, id, mes, pago, em = null }) {
+      em = dataOk(em);
       if (tipo === "fixa") {
         const p = mapa(db.pagos, fixaDe(db, id).id, {});
-        if (pago) p[mesOk(mes)] = true; else delete p[mes];
+        if (pago) p[mesOk(mes)] = em || true; else delete p[mes];
         return null;
       }
       const a = db.avulsos.find(x => x.id === id);
       if (!a) throw new ErroValor("lançamento não encontrado");
       a.pago = !!pago;
+      if (pago && em) a.pago_em = em; else delete a.pago_em;
       return null;
     },
     data(db, { fixa, mes, data }) {
