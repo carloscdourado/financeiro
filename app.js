@@ -137,9 +137,9 @@ function mesValido(m) { return /^\d{4}-(0[1-9]|1[0-2])$/.test(m || "") ? m : est
 // ------------------------------------------------------------------ tela do mês
 function rotulo(l) {
   const partes = [];
-  // marcada com o dia do check: esse dia vem primeiro e toma o lugar do vencimento
+  if (l.data) partes.push(dataCurta(l.data));                       // primeiro o vencimento
+  // depois o dia em que o check foi dado (só existe para o que foi marcado a partir de 22/12/2026)
   if (l.pago && l.pago_em) partes.push(`${l.lado === "E" ? "recebido" : "pago"} em ${dataCurta(l.pago_em)}`);
-  else if (l.data) partes.push(dataCurta(l.data));
   if (l.vencida) partes.push('<span class="vencida">vencida</span>');
   if (l.tipo === "avulso") partes.push("avulsa");
   else if (l.regra === "CARTAO") partes.push(SITUACAO[l.situacao] || "");
